@@ -1,4 +1,17 @@
-import { geocodeWithAddress } from "@/utils/geoclient";
+"use client";
+
 export default function Home() {
-  return <h1>This is the home page</h1>;
+  async function callPhoton() {
+    const response = await fetch(
+      `/api/photon?input=${"5213 8th Ave, New York"}`,
+    );
+  }
+  return (
+    <main>
+      <label>
+        Search:
+        <input name="search" />
+      </label>
+    </main>
+  );
 }
