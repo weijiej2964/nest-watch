@@ -1,17 +1,26 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import Search from "@/components/Search";
+
 export default function Home() {
-  async function callPhoton() {
-    const response = await fetch(
-      `/api/photon?input=${"5213 8th Ave, New York"}`,
+  const router = useRouter();
+
+  async function OnSelectAddress(
+    houseNumber: string,
+    street: string,
+    zip: string,
+  ) {
+    const res = await fetch(
+      `/api/geoclient?houseNumber=${houseNumber}&street=${street}&zip=${zip}`,
     );
+    const { bbl, bin } = await res.json();
+    router.push(`/details?bbl=${bbl}&bin=${bin}`);
   }
+
   return (
     <main>
-      <label>
-        Search:
-        <input name="search" />
-      </label>
+      <Search onSelect={OnSelectAddress} />
     </main>
   );
 }
