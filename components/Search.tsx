@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import type { PhotonSuggestion } from "@/types/photon";
 
-export default function Search() {
+export default function Search({ onSelect }: { onSelect: Function }) {
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<PhotonSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
@@ -71,7 +71,11 @@ export default function Search() {
                   `${s.properties.name ?? ""} ${s.properties.housenumber ?? ""} ${s.properties.street ?? ""}`.trim(),
                 );
                 setSuggestions([]);
-                console.log(s);
+                onSelect(
+                  s.properties.housenumber,
+                  s.properties.street,
+                  s.properties.postcode,
+                );
               }}
             >
               {s.properties.name} {s.properties.housenumber}{" "}
