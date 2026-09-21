@@ -15,7 +15,7 @@ export default function Home() {
       `/api/geoclient?houseNumber=${houseNumber}&street=${street}&zip=${zip}`,
     );
     const { bbl, bin } = await res.json();
-    router.push(`/details?bbl=${bbl}&bin=${bin}`);
+    router.push(`/details?bin=${bin}`);
   }
 
   return (
