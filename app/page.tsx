@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import Search from "@/components/Search";
+import { Navbar } from "@/components/navbar";
 
 export default function Home() {
   const router = useRouter();
@@ -20,7 +21,11 @@ export default function Home() {
 
   return (
     <main>
-      <Search onSelect={OnSelectAddress} />
+      <Navbar />
+      <div className="pt-28">
+        <Search onSelect={OnSelectAddress} />
+        </div>
     </main>
+      
   );
 }
