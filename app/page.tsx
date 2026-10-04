@@ -23,7 +23,7 @@ export default function Home() {
     <main className="relative min-h-screen overflow-hidden bg-[#060608]">
       <CityBackdrop />
 
-      <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-2xl flex-col items-center justify-center px-6 py-20 text-center">
+      <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-2xl flex-col items-center justify-center px-6 py-20 text-center mt-10">
         <p className="text-xs font-medium tracking-wide text-white/50">
           NYC property-violation lookup
         </p>
