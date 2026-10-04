@@ -56,7 +56,6 @@ export default function RegisterPage() {
 
   return (
     <main className="relative min-h-dvh overflow-hidden bg-background text-foreground">
-      <Navbar />
       {/* NYC background */}
       <Skyline />
 

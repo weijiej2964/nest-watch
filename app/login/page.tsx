@@ -50,8 +50,6 @@ export default function LoginPage() {
 
   return (
     <main className="relative min-h-dvh overflow-hidden bg-background text-foreground">
-      <Navbar />
-
       {/* NYC background */}
       <Skyline />
 
