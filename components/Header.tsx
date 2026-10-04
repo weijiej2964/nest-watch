@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { useAuth } from "@/auth/auth";
+import { useRouter } from "next/navigation";
 
 const navLinks = [
   { href: "/", label: "Search" },
@@ -11,6 +13,14 @@ const navLinks = [
 
 export default function Header() {
   const [open, setOpen] = useState(false);
+  const router = useRouter()
+  const { user, loading } = useAuth();
+
+  function handleProfileClick() {
+    setOpen(false);
+    if (loading) return;
+    router.push(user ? "/profile" : "/login");
+  }
 
   return (
     <header className="absolute inset-x-0 top-0 z-20 border-b border-white/10 bg-black/30 backdrop-blur-md">
@@ -32,12 +42,13 @@ export default function Header() {
           ))}
         </nav>
 
-        <Link
-          href="/profile"
-          className="hidden justify-self-end rounded-full bg-white px-4 py-1.5 text-sm font-medium text-[#060608] transition-opacity hover:opacity-90 sm:inline-block"
+       <button
+       type="button"
+        onClick={handleProfileClick}
+        className="hidden justify-self-end rounded-full bg-white px-4 py-1.5 text-sm font-medium text-[#060608] transition-opacity hover:opacity-90 sm:inline-block"
         >
           Profile
-        </Link>
+        </button>
 
         <button
           type="button"
@@ -85,13 +96,13 @@ export default function Header() {
                 {link.label}
               </Link>
             ))}
-            <Link
-              href="/profile"
-              onClick={() => setOpen(false)}
-              className="mt-2 rounded-full bg-white px-4 py-2 text-center text-sm font-medium text-[#060608]"
-            >
-              Profile
-            </Link>
+           <button
+  type="button"
+  onClick={handleProfileClick}
+  className="mt-2 rounded-full bg-white px-4 py-2 text-center text-sm font-medium text-[#060608]"
+>
+  Profile
+</button>
           </nav>
         </div>
       )}
