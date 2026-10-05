@@ -1,0 +1,119 @@
+[
+  {
+    "bin": "1083717",
+    "boro": "1",
+    "house_number": "1185",
+    "street": "6 AVENUE",
+    "issue_date": "20261002",
+    "violation_number": "26-02348",
+    "description": "STRUCTURE RENDERED NON COMPLIANT DUE TO VEHICLE IMPACTING SHED. AT              EXPOSURE #4 A BUS IMPACTED SHED DISPLACING THE MUDSILL APPROXIMATELY 4          INCHES AND AND BENDING 2 PIPE RAILINGS.",
+    "address": "1185 6 AVENUE, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1010046",
+    "boro": "1",
+    "house_number": "322",
+    "street": "BLEECKER STREET",
+    "issue_date": "20261002",
+    "violation_number": "27-0171",
+    "address": "322 BLEECKER STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1041824",
+    "boro": "1",
+    "house_number": "61",
+    "street": "EAST   77 STREET",
+    "issue_date": "20261002",
+    "violation_number": "27-0170",
+    "address": "61 EAST 77 STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1003815",
+    "boro": "1",
+    "house_number": "17",
+    "street": "ESSEX STREET",
+    "issue_date": "20261002",
+    "violation_number": "20636",
+    "description": "REMEDY: ERECT APPROXIMATELY 25 LINEAR FEET OF SIDEWALK SHED ALONG EXP1          TO SAFEGUARD PUBLIC",
+    "address": "17 ESSEX STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1091831",
+    "boro": "1",
+    "house_number": "539",
+    "street": "WEST 54 STREET",
+    "issue_date": "20261002",
+    "violation_number": "20635",
+    "description": "REMEDY: REPAIR AND SECURE APPROXIMATELY.10' OF CONSTRUCTION FENCE               ALONG WEST 54 STREET TO SAFEGUARD.THE PUBLIC",
+    "address": "539 WEST 54 STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1062805",
+    "boro": "1",
+    "house_number": "541",
+    "street": "WEST 159 STREET",
+    "issue_date": "20261002",
+    "violation_number": "26-02347",
+    "description": "AT TIME OF INSPECTION OBSERVED TEMPORARY CONSTRUCTION FENCE INSTALL AT          FRONT OF PROPERTY WITH NO ACTIVE PERMIT ON 10/2/2026 AT 10:40 AM.",
+    "address": "541 WEST 159 STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1001893",
+    "boro": "1",
+    "house_number": "253",
+    "street": "CHURCH STREET",
+    "issue_date": "20261002",
+    "violation_number": "27-0169",
+    "address": "253 CHURCH STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1062732",
+    "boro": "1",
+    "house_number": "536",
+    "street": "WEST 158 STREET",
+    "issue_date": "20261001",
+    "violation_number": "26-02335",
+    "description": "DOB HEREBY ORDERS YOU TO STOP ALL WORK UNDER JOB# 103766257 DUE TO              APPLICANT WITHDRAWAL.",
+    "address": "536 WEST 158 STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1026604",
+    "boro": "1",
+    "house_number": "707",
+    "street": "9 AVENUE",
+    "issue_date": "20261001",
+    "violation_number": "26-02342",
+    "description": "AT THE 5TH FLOOR LEVEL LEADING TO ROOF , STAIR TREADS ARE IN NEED OF            REPAIR OR REPLACEMENTS DUE TO WOOD SPLITTING.",
+    "address": "707 9 AVENUE, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  },
+  {
+    "bin": "1014459",
+    "boro": "1",
+    "house_number": "217",
+    "street": "WEST 37 STREET",
+    "issue_date": "20261001",
+    "violation_number": "26-02338",
+    "description": "STRUCTURE RENDERED NON-COMPLIANT. UPON ARRIVAL TO INCIDENT OBSERVED             SIDEWALK SHED SUSTAINED DAMAGES AT EXPOSURE 2, VEHICLE IMPACT                   DISLODGED 1 MOUNTING BRACKET AT SIDEWALK CONNECTED TO VERTICAL POST &           SHIFTING MUDSILLS.",
+    "address": "217 WEST 37 STREET, Manhattan, NY",
+    "image": "Street View",
+    "placesStatus": 200
+  }
+]

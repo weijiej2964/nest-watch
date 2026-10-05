@@ -22,6 +22,14 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Learn More
 
+### Building imagery
+
+The details page tries Places photos, then Google Street View, then a Google Maps location preview. Failed image downloads also advance to the next fallback.
+
+Set `GOOGLE_MAPS_API_KEY` on the server with Places API (New) and Street View Static API enabled. If Street View uses a separate credential, set `GOOGLE_STREET_VIEW_API_KEY`. Keys stay on the server. The final map preview does not require an additional key. An address is required for a precise location; BIN-only links without violation records show a labeled city overview.
+
+Run imagery checks with `node --test tests/building-photos.test.cjs tests/building-streetview.test.cjs`.
+
 To learn more about Next.js, take a look at the following resources:
 
 - [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.

@@ -17,7 +17,8 @@ export default function Home() {
       `/api/geoclient?houseNumber=${houseNumber}&street=${street}&zip=${zip}`,
     );
     const { bbl, bin } = await res.json();
-    router.push(`/details?bin=${bin}`);
+    const details = new URLSearchParams({ bin, address: `${houseNumber} ${street}, New York, NY ${zip}` });
+    router.push(`/details?${details}`);
   }
 
   return (
