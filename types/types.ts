@@ -17,3 +17,7 @@ export type NYCPropertyLocation = {
 
   raw: unknown;
 };
+
+export type AreaStatsDetailsProps = {
+  zip: string;
+};
