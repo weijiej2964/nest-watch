@@ -13,7 +13,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
       <body>
-        <AuthProvider>
+        <AuthProvider>  
         <Header />
         {children}
         <Footer />

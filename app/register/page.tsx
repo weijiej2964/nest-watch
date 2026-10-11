@@ -12,6 +12,7 @@ export default function RegisterPage() {
   const { register } = useAuth();
   const router = useRouter();
 
+  const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -23,6 +24,17 @@ export default function RegisterPage() {
   async function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
     setError("");
+    const cleanUsername = username.trim();
+
+    if (!cleanUsername) {
+      setError("Please enter a username.");
+      return;
+    }
+
+    if (cleanUsername.length > 30) {
+      setError("Username must be 30 characters or fewer.");
+      return;
+    }
 
     if (!email.trim()) {
       setError("Please enter your email.");
@@ -42,7 +54,7 @@ export default function RegisterPage() {
     try {
       setLoading(true);
 
-      await register(email, password);
+      await register(email.trim(), password, cleanUsername);
 
       router.push("/");
     } catch (err) {
@@ -61,7 +73,6 @@ export default function RegisterPage() {
 
       {/* Page content */}
       <div className="relative z-10 mx-auto flex min-h-dvh max-w-6xl flex-col px-6 md:px-10">
-
         {/* Main content */}
         <main className="flex flex-1 flex-col justify-center gap-12 py-12 lg:flex-row lg:items-center lg:justify-between lg:gap-16">
           {/* Left side */}
@@ -79,9 +90,9 @@ export default function RegisterPage() {
             </h1>
 
             <p className="max-w-md text-base leading-relaxed text-muted-foreground">
-              Search open HPD, DOB and ECB violations for any address across
-              the five boroughs. Create an account to save properties and
-              follow changes as they happen.
+              Search open HPD, DOB and ECB violations for any address across the
+              five boroughs. Create an account to save properties and follow
+              changes as they happen.
             </p>
           </section>
 
@@ -104,10 +115,32 @@ export default function RegisterPage() {
               </p>
             </div>
 
-            <form
-              onSubmit={handleSubmit}
-              className="flex flex-col gap-5"
-            >
+            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+              {/* Username */}
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="username"
+                  className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground"
+                >
+                  Username
+                </label>
+
+                <input
+                  id="username"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="Choose a username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  maxLength={30}
+                  required
+                  className="h-12 rounded-md border border-input bg-background/40 px-4 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-foreground/40 focus:bg-background/60"
+                />
+
+                <p className="text-xs text-muted-foreground">
+                  {username.length}/30 characters
+                </p>
+              </div>
               {/* Email */}
               <div className="flex flex-col gap-2">
                 <label
@@ -155,9 +188,7 @@ export default function RegisterPage() {
                     onClick={() => setShowPassword((value) => !value)}
                     className="mr-1 flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
                     aria-label={
-                      showPassword
-                        ? "Hide password"
-                        : "Show password"
+                      showPassword ? "Hide password" : "Show password"
                     }
                   >
                     {showPassword ? (
@@ -191,11 +222,7 @@ export default function RegisterPage() {
               </div>
 
               {/* Error */}
-              {error && (
-                <p className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
+              {error && <p className="text-sm text-destructive">{error}</p>}
 
               {/* Submit */}
               <button

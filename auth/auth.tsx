@@ -1,5 +1,6 @@
 "use client";
 
+
 import {
   createContext,
   useContext,
@@ -16,12 +17,22 @@ import {
   type User,
 } from "firebase/auth";
 
-import { auth } from "./firebase/client";
+import { updateProfile } from "firebase/auth";
+import {
+  doc,
+  setDoc,
+  serverTimestamp,
+} from "firebase/firestore";
+import { auth, db} from "./firebase/client";
 
 type AuthContextType = {
   user: User | null;
   loading: boolean;
-  register: (email: string, password: string) => Promise<User>;
+  register: (
+    email: string,
+    password: string,
+    username: string
+  ) => Promise<User>;
   login: (email: string, password: string) => Promise<User>;
   logout: () => Promise<void>;
 };
@@ -41,15 +52,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return unsubscribe;
   }, []);
 
-  async function register(email: string, password: string) {
-    const result = await createUserWithEmailAndPassword(
-      auth,
-      email,
-      password,
-    );
-
-    return result.user;
-  }
+  async function register(
+    email: string,
+    password: string,
+    username: string) {
+      
+      const cleanUsername = username.trim();
+      
+      if (!cleanUsername || cleanUsername.length > 30) {
+        throw new Error("Username must be between 1 and 30 characters.");
+      }
+      
+      const result = await createUserWithEmailAndPassword(
+        auth,
+        email,
+        password
+      );
+      
+      // Set the username on the Firebase Authentication profile.
+      await updateProfile(result.user, {
+        displayName: cleanUsername,
+      });
+      
+      // Create the user's Firestore document automatically.
+      await setDoc(doc(db, "users", result.user.uid), {
+        username: cleanUsername,
+        email: result.user.email,
+        createdAt: serverTimestamp(),
+      });
+      
+      return result.user;
+    }
 
   async function login(email: string, password: string) {
     const result = await signInWithEmailAndPassword(
