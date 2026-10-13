@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -25,6 +24,8 @@ import {
   X,
   Save,
   LogOut,
+  Copy,
+  Check,
 } from "lucide-react";
 
 import { useAuth } from "@/auth/auth";
@@ -58,6 +59,9 @@ export default function ProfilePage() {
   const [savingUsername, setSavingUsername] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [settingsMessage, setSettingsMessage] = useState("");
+
+  // Copy address state
+  const [copiedSearchId, setCopiedSearchId] = useState<string | null>(null);
 
   // Redirect users who are not signed in.
   useEffect(() => {
@@ -135,6 +139,20 @@ export default function ProfilePage() {
       cancelled = true;
     };
   }, [user, authLoading]);
+
+  // Copy an address to the clipboard.
+  async function handleCopyAddress(id: string, address: string) {
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopiedSearchId(id);
+
+      setTimeout(() => {
+        setCopiedSearchId((current) => (current === id ? null : current));
+      }, 2000);
+    } catch (err) {
+      console.error("Failed to copy address:", err);
+    }
+  }
 
   // Open settings and fill in the current username.
   function openSettings() {
@@ -394,6 +412,31 @@ export default function ProfilePage() {
                         : "Date unavailable"}
                     </p>
                   </div>
+
+                  {/* Copy address button */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyAddress(search.id, search.address)
+                    }
+                    aria-label={
+                      copiedSearchId === search.id
+                        ? "Address copied"
+                        : "Copy address"
+                    }
+                    title={
+                      copiedSearchId === search.id
+                        ? "Copied!"
+                        : "Copy address"
+                    }
+                    className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    {copiedSearchId === search.id ? (
+                      <Check className="size-4 text-green-500" />
+                    ) : (
+                      <Copy className="size-4" />
+                    )}
+                  </button>
                 </div>
               ))}
             </div>
