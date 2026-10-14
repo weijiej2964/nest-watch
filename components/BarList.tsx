@@ -5,7 +5,7 @@ export default function BarList({
   tones,
 }: {
   items: Slice[];
-  tones?: string[]; // optional bar color classes, one per item
+  tones?: string[];
 }) {
   const max = Math.max(...items.map((i) => i.value), 1);
 

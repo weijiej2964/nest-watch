@@ -1,11 +1,15 @@
-import { getLast12MonthLabels, getHPDData } from "@/lib/areaStatsHelper";
+import {
+  getLast12MonthLabels,
+  getBoroughFromZip,
+  getHPDData,
+} from "@/lib/areaStatsHelper";
 import type { AreaStats } from "@/types/areaTypes";
 
 export async function getAreaStats(zip: string): Promise<AreaStats> {
   const hpd = await getHPDData(zip);
   return {
     zip,
-    borough: "Brooklyn",
+    borough: getBoroughFromZip(zip),
     months: getLast12MonthLabels(),
     hpd,
     dob: {
