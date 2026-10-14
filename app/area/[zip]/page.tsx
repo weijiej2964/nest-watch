@@ -20,7 +20,7 @@ export default async function ZipDetailPage({
         <CityBackdrop />
         <div className="relative z-10 mx-auto flex h-full max-w-6xl flex-col justify-end px-6 pb-10">
           <Link
-            href="/area-stats"
+            href="/area"
             className="mb-6 text-xs text-white/40 transition-colors hover:text-white"
           >
             ← Back to area search
