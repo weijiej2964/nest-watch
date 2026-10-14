@@ -93,7 +93,7 @@ async function getHPDRecents(zip: string) {
 
   newurl.searchParams.set("$where", `zip = '${zip}'`);
   newurl.searchParams.set("$order", "inspectiondate DESC");
-  newurl.searchParams.set("$limit", "3");
+  newurl.searchParams.set("$limit", "10");
   const res = await fetch(newurl);
 
   if (!res.ok) {
