@@ -1,12 +1,9 @@
-import {
-  getLast12MonthLabels,
-  getBoroughFromZip,
-  getHPDData,
-} from "@/lib/areaStatsHelper";
+import { getLast12MonthLabels, getBoroughFromZip } from "@/lib/areaStatsHelper";
+import { getHPDZipData } from "@/lib/hpd";
 import type { AreaStats } from "@/types/areaTypes";
 
 export async function getAreaStats(zip: string): Promise<AreaStats> {
-  const hpd = await getHPDData(zip);
+  const hpd = await getHPDZipData(zip);
   return {
     zip,
     borough: getBoroughFromZip(zip),
