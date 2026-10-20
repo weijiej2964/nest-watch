@@ -2,6 +2,11 @@ import type { Dataset } from "@/types/areaTypes";
 import { getOneYearAgo, getTodayDate } from "@/lib/areaStatsHelper";
 
 async function getHPDByMonths(zip: string) {
+  // Only allow a 5-digit zip, so nothing strange goes into the query
+  if (!/^\d{5}$/.test(zip)) {
+    throw new Error(`Invalid zip: ${zip}`);
+  }
+
   const url = new URL("https://data.cityofnewyork.us/resource/wvxf-dwi5.json");
 
   url.searchParams.set(
@@ -9,17 +14,17 @@ async function getHPDByMonths(zip: string) {
     [
       "date_trunc_ym(inspectiondate) as month",
       "count(*) as total",
-      "count(case when violationstatus = 'Open' then 1 end) as open",
-      "count(case when class = 'A' then 1 end) as class_a",
-      "count(case when class = 'B' then 1 end) as class_b",
-      "count(case when class = 'C' then 1 end) as class_c",
+      "sum(case(violationstatus='Open',1,true,0)) as open",
+      "sum(case(class='A',1,true,0)) as class_a",
+      "sum(case(class='B',1,true,0)) as class_b",
+      "sum(case(class='C',1,true,0)) as class_c",
     ].join(","),
   );
 
   url.searchParams.set(
     "$where",
     [
-      `zip = '${zip}'`,
+      `zip='${zip}'`,
       `inspectiondate >= '${getOneYearAgo().toISOString().slice(0, -1)}'`,
       `inspectiondate <= '${getTodayDate().toISOString().slice(0, -1)}'`,
     ].join(" AND "),
@@ -28,14 +33,34 @@ async function getHPDByMonths(zip: string) {
   url.searchParams.set("$group", "month");
   url.searchParams.set("$order", "month ASC");
 
-  const response = await fetch(url);
+  const headers: Record<string, string> = {
+    "User-Agent": "nest-watch/1.0",
+    Accept: "application/json",
+  };
+  if (process.env.SOCRATA_APP_TOKEN) {
+    headers["X-App-Token"] = process.env.SOCRATA_APP_TOKEN;
+  }
+
+  const response = await fetch(url, { headers });
 
   if (!response.ok) {
+    const body = await response.text();
+    console.error("HPD error body:", body);
+    console.error("URL used:", response.url);
     throw new Error(`HPD request failed: ${response.status}`);
   }
 
   const rows = await response.json();
-  return rows;
+
+  // sum() and count() come back as strings, so turn them into numbers
+  return rows.map((row: any) => ({
+    month: row.month,
+    total: Number(row.total),
+    open: Number(row.open),
+    class_a: Number(row.class_a),
+    class_b: Number(row.class_b),
+    class_c: Number(row.class_c),
+  }));
 }
 
 async function getHPDByRecents(zip: string) {
