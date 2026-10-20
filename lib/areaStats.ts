@@ -1,48 +1,17 @@
 import { getLast12MonthLabels, getBoroughFromZip } from "@/lib/areaStatsHelper";
 import { getHPDZipData } from "@/lib/hpd";
+import { getDOBZipData } from "@/lib/dob";
 import type { AreaStats } from "@/types/areaTypes";
 
 export async function getAreaStats(zip: string): Promise<AreaStats> {
   const hpd = await getHPDZipData(zip);
+  const dob = await getDOBZipData(zip);
   return {
     zip,
     borough: getBoroughFromZip(zip),
     months: getLast12MonthLabels(),
     hpd,
-    dob: {
-      total: 356,
-      open: 74,
-      breakdown: [
-        { label: "Construction", value: 140 },
-        { label: "Illegal conversion", value: 82 },
-        { label: "Work without permit", value: 71 },
-        { label: "Other", value: 63 },
-      ],
-      monthly: [24, 31, 28, 25, 30, 33, 29, 27, 35, 32, 26, 36],
-      recent: [
-        {
-          id: "d1",
-          date: "Oct 10, 2026",
-          title: "Work without a permit",
-          address: "150 Smith St",
-          open: true,
-        },
-        {
-          id: "d2",
-          date: "Oct 5, 2026",
-          title: "Construction noise after hours",
-          address: "9 Bergen St",
-          open: false,
-        },
-        {
-          id: "d3",
-          date: "Sep 29, 2026",
-          title: "Illegal apartment conversion",
-          address: "301 Clinton St",
-          open: true,
-        },
-      ],
-    },
+    dob,
     complaints311: {
       total: 5402,
       open: 418,
