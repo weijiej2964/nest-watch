@@ -23,9 +23,6 @@ async function fetch311(url: URL) {
   });
 
   if (!response.ok) {
-    const body = await response.text();
-    console.error("311 error body:", body);
-    console.error("URL used:", response.url);
     throw new Error(`311 request failed: ${response.status}`);
   }
 
