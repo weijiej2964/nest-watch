@@ -1,20 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyZip } from "@/lib/verify-zip";
 
-export async function GET(req: NextRequest) {
-  const query = req.nextUrl.searchParams.get("zip");
-
-  if (!query) {
-    return NextResponse.json({ error: "Missing input" }, { status: 400 });
-  }
+export async function GET(request: NextRequest) {
+  const zip = request.nextUrl.searchParams.get("zip") ?? "";
 
   try {
-    const result = await verifyZip(query);
-    return NextResponse.json(result);
+    return NextResponse.json(await verifyZip(zip)); // true or false
   } catch (err) {
-    return NextResponse.json(
-      { error: "NYC Open Data API failed" },
-      { status: 500 },
-    );
+    console.error(err);
+    return NextResponse.json({ error: "lookup failed" }, { status: 500 });
   }
 }

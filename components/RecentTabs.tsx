@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Dataset } from "@/lib/areaStats";
+import type { Dataset } from "@/types/areaTypes";
 
 const tabs = [
   { key: "hpd", label: "HPD violations" },

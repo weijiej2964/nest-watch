@@ -126,11 +126,22 @@ export default function AreaStatsPage() {
   const [invalidZip, setInvalidZip] = useState<boolean>(false);
 
   async function onSearchArea(zip: string) {
-    const response = await fetch(`/api/verify-zip?zip=${zip}`);
-    const data = await response.json();
-    if (data) {
-      router.push(`/area/${zip}`);
-    } else {
+    setInvalidZip(false);
+    try {
+      const response = await fetch(
+        `/api/verify-zip?zip=${encodeURIComponent(zip)}`,
+      );
+      if (!response.ok) {
+        setInvalidZip(true);
+        return;
+      }
+      const data = await response.json();
+      if (data === true) {
+        router.push(`/area/${zip}`);
+      } else {
+        setInvalidZip(true);
+      }
+    } catch {
       setInvalidZip(true);
     }
   }
