@@ -5,6 +5,7 @@ import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import BuildingPhotos from "./BuildingPhotos";
+import BuildingDashboard from "./dashboard";
 import "./style.css";
 type Violation = {
   bin?: string;
@@ -59,6 +60,7 @@ function BuildingDetailsContent() {
   const [violations, setViolations] = useState<Violation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [tab, setTab] = useState<"overview" | "dashboard">("overview");
 
   useEffect(() => {
     if (!bin) {
@@ -112,97 +114,130 @@ function BuildingDetailsContent() {
 
   return (
     <main className="details-page">
-      <section className="building-summary">
-        <BuildingPhotos key={`${bin}:${address}`} bin={bin} address={address} resolving={loading} />
-        <div className="building-summary-content">
-        <p className="eyebrow">Property overview</p>
-        <h1 className="bName">Building Details</h1>
+      <div
+        role="tablist"
+        aria-label="Building sections"
+        className="mx-auto flex w-full max-w-6xl gap-1 px-6 pt-6"
+      >
+        {([["overview", "Overview"], ["dashboard", "Dashboard"]] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={`rounded-lg px-4 py-2 text-sm transition-colors ${
+              tab === id ? "bg-white text-[#060608]" : "text-white/50 hover:text-white"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
 
-        <div className="building-info">
-          <p>
-            <strong>BIN</strong>
-            <span>{bin}</span>
-          </p>
+      {/* Tab 1: overview. Stays mounted so photos don't reload when switching tabs. */}
+      <div className={tab === "overview" ? "contents" : "hidden"}>
+        <section className="building-summary">
+          <BuildingPhotos key={`${bin}:${address}`} bin={bin} address={address} resolving={loading} />
+          <div className="building-summary-content">
+          <p className="eyebrow">Property overview</p>
+          <h1 className="bName">Building Details</h1>
 
-          {address && <p><strong>Address</strong><span>{address}</span></p>}
-          {building?.boro && (
-            <>
-              <p>
-                <strong>Borough</strong>
-                <span>{boroughs[building.boro] ?? building.boro}</span>
-              </p>
-            </>
-          )}
-        </div>
-        </div>
-      </section>
+          <div className="building-info">
+            <p>
+              <strong>BIN</strong>
+              <span>{bin}</span>
+            </p>
 
-      {noViolations ? <section className="violations-section violations-clear" aria-labelledby="no-violations-title" role="status">
-        <div className="violations-clear-icon"><ShieldCheck size={32} aria-hidden="true" /></div>
-        <p className="eyebrow">Building records</p>
-        <h2 id="no-violations-title">No DOB violations found</h2>
-        <p>No DOB violation records were returned for this building in NYC Open Data.</p>
-        <span className="violations-clear-note">This result covers the DOB records available through this search.</span>
-        <Link href="/" className="details-search-link">Search another building</Link>
-      </section> : <section className="violations-section">
-        <div className="violations-heading">
-          <div>
-            <p className="eyebrow">Records</p>
-            <h2 className="violation-title">Violations</h2>
+            {address && <p><strong>Address</strong><span>{address}</span></p>}
+            {building?.boro && (
+              <>
+                <p>
+                  <strong>Borough</strong>
+                  <span>{boroughs[building.boro] ?? building.boro}</span>
+                </p>
+              </>
+            )}
           </div>
-          {!loading && !error && <span className="violation-count">{violations.length}</span>}
-        </div>
+          </div>
+        </section>
 
-        <div className="violations-state">
-          {loading && <p role="status">Loading violations...</p>}
+        {noViolations ? <section className="violations-section violations-clear" aria-labelledby="no-violations-title" role="status">
+          <div className="violations-clear-icon"><ShieldCheck size={32} aria-hidden="true" /></div>
+          <p className="eyebrow">Building records</p>
+          <h2 id="no-violations-title">No DOB violations found</h2>
+          <p>No DOB violation records were returned for this building in NYC Open Data.</p>
+          <span className="violations-clear-note">This result covers the DOB records available through this search.</span>
+          <Link href="/" className="details-search-link">Search another building</Link>
+        </section> : <section className="violations-section">
+          <div className="violations-heading">
+            <div>
+              <p className="eyebrow">Records</p>
+              <h2 className="violation-title">Violations</h2>
+            </div>
+            {!loading && !error && <span className="violation-count">{violations.length}</span>}
+          </div>
 
-          {error && <p role="alert">{error}</p>}
+          <div className="violations-state">
+            {loading && <p role="status">Loading violations...</p>}
 
-        </div>
+            {error && <p role="alert">{error}</p>}
 
-        {violations.length > 0 && <div className="violations-horizontal">
-          {violations.map((violation, index) => (
-            <article
-              key={violation.violation_number ?? index}
-              className="violation-container"
-            >
-              <div className="violation-topline">
-                <p>
-                  <strong>Violation number</strong>
-                  <span>{recordText(violation.violation_number)}</span>
-                </p>
-                <p>
-                  <strong>Date issued</strong>
-                  <span>{formatRecordDate(violation.issue_date)}</span>
-                </p>
-              </div>
-              <dl className="violation-fields">
-                <div>
-                  <dt>{violation.violation_type?.trim() ? "Violation type" : "Violation type code"}</dt>
-                  <dd>{recordText(violation.violation_type?.trim() || violation.violation_type_code)}</dd>
+          </div>
+
+          {violations.length > 0 && <div className="violations-horizontal">
+            {violations.map((violation, index) => (
+              <article
+                key={`${violation.violation_number ?? "v"}-${index}`}
+                className="violation-container"
+              >
+                <div className="violation-topline">
+                  <p>
+                    <strong>Violation number</strong>
+                    <span>{recordText(violation.violation_number)}</span>
+                  </p>
+                  <p>
+                    <strong>Date issued</strong>
+                    <span>{formatRecordDate(violation.issue_date)}</span>
+                  </p>
                 </div>
-                <div>
-                  <dt>Category</dt>
-                  <dd>{recordText(violation.violation_category)}</dd>
-                </div>
-                <div>
-                  <dt>Description</dt>
-                  <dd>{recordText(violation.description)}</dd>
-                </div>
-                <div>
-                  <dt>Disposition date</dt>
-                  <dd>{formatRecordDate(violation.disposition_date)}</dd>
-                  <dd className="violation-field-help">Date of the recorded outcome or action. A missing date does not confirm whether the violation is still open.</dd>
-                </div>
-                {violation.disposition_comments?.trim() && <div>
-                  <dt>Outcome / action notes</dt>
-                  <dd>{recordText(violation.disposition_comments)}</dd>
-                </div>}
-              </dl>
-            </article>
-          ))}
-        </div>}
-      </section>}
+                <dl className="violation-fields">
+                  <div>
+                    <dt>{violation.violation_type?.trim() ? "Violation type" : "Violation type code"}</dt>
+                    <dd>{recordText(violation.violation_type?.trim() || violation.violation_type_code)}</dd>
+                  </div>
+                  <div>
+                    <dt>Category</dt>
+                    <dd>{recordText(violation.violation_category)}</dd>
+                  </div>
+                  <div>
+                    <dt>Description</dt>
+                    <dd>{recordText(violation.description)}</dd>
+                  </div>
+                  <div>
+                    <dt>Disposition date</dt>
+                    <dd>{formatRecordDate(violation.disposition_date)}</dd>
+                    <dd className="violation-field-help">Date of the recorded outcome or action. A missing date does not confirm whether the violation is still open.</dd>
+                  </div>
+                  {violation.disposition_comments?.trim() && <div>
+                    <dt>Outcome / action notes</dt>
+                    <dd>{recordText(violation.disposition_comments)}</dd>
+                  </div>}
+                </dl>
+              </article>
+            ))}
+          </div>}
+        </section>}
+      </div>
+
+      {/* Tab 2: dashboard. Fetches only when opened. */}
+      {tab === "dashboard" && (
+        <section className="mx-auto w-full max-w-6xl px-6 py-8">
+          <div className="rounded-2xl bg-[#060608] p-6">
+            <BuildingDashboard bin={bin} />
+          </div>
+        </section>
+      )}
     </main>
   );
 }
