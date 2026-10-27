@@ -16,8 +16,12 @@ export default function Home() {
     const res = await fetch(
       `/api/geoclient?houseNumber=${houseNumber}&street=${street}&zip=${zip}`,
     );
+
     const { bbl, bin } = await res.json();
-    const details = new URLSearchParams({ bin, address: `${houseNumber} ${street}, New York, NY ${zip}` });
+    const details = new URLSearchParams({
+      bin,
+      address: `${houseNumber} ${street}, New York, NY ${zip}`,
+    });
     router.push(`/details?${details}`);
   }
 
@@ -65,6 +69,5 @@ export default function Home() {
         </div>
       </div>
     </main>
-      
   );
 }

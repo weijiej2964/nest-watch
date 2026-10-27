@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState, useEffect, useRef } from "react";
@@ -15,29 +14,19 @@ import {
   writeBatch,
 } from "firebase/firestore";
 
-export default function Search({
-  onSelect,
-}: {
-  onSelect: Function;
-}) {
+export default function Search({ onSelect }: { onSelect: Function }) {
   const [searchText, setSearchText] = useState("");
   const { user } = useAuth();
   const [suggestions, setSuggestions] = useState<PhotonSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const debounceTimer =
-    useRef<ReturnType<typeof setTimeout> | null>(null);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortController = useRef<AbortController | null>(null);
 
   async function saveRecentSearch(address: string) {
     if (!user) return;
 
-    const searchesRef = collection(
-      db,
-      "users",
-      user.uid,
-      "recentSearches"
-    );
+    const searchesRef = collection(db, "users", user.uid, "recentSearches");
 
     await addDoc(searchesRef, {
       address,
@@ -46,10 +35,7 @@ export default function Search({
 
     // Keep only the 10 newest searches.
     const snapshot = await getDocs(
-      firestoreQuery(
-        searchesRef,
-        orderBy("searchedAt", "desc")
-      )
+      firestoreQuery(searchesRef, orderBy("searchedAt", "desc")),
     );
 
     const oldSearches = snapshot.docs.slice(10);
@@ -88,10 +74,10 @@ export default function Search({
 
       try {
         const res = await fetch(
-          `/api/photon?q=${encodeURIComponent(searchText)}`,
+          `/api/address-search?q=${encodeURIComponent(searchText)}`,
           {
             signal: abortController.current.signal,
-          }
+          },
         );
 
         if (!res.ok) {
@@ -99,7 +85,7 @@ export default function Search({
         }
 
         const data = await res.json();
-        setSuggestions(data.features ?? []);
+        setSuggestions(data.suggestions ?? []);
       } catch (err) {
         if ((err as Error).name !== "AbortError") {
           console.error("Search failed:", err);
@@ -167,9 +153,7 @@ export default function Search({
                   const city = s.properties.city;
 
                   const address = [
-                    [houseNumber, street]
-                      .filter(Boolean)
-                      .join(" "),
+                    [houseNumber, street].filter(Boolean).join(" "),
                     city,
                     postcode,
                   ]
@@ -184,22 +168,16 @@ export default function Search({
 
                   // Save history for signed-in users only.
                   saveRecentSearch(address).catch((err) => {
-                    console.error(
-                      "Failed to save recent search:",
-                      err
-                    );
+                    console.error("Failed to save recent search:", err);
                   });
                 }}
               >
                 <span className="text-white">
-                  {s.properties.housenumber}{" "}
-                  {s.properties.street}
+                  {s.properties.housenumber} {s.properties.street}
                 </span>
 
                 {s.properties.city && (
-                  <span className="text-white/40">
-                    , {s.properties.city}
-                  </span>
+                  <span className="text-white/40">, {s.properties.city}</span>
                 )}
               </li>
             ))}
