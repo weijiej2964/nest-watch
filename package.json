@@ -9,6 +9,8 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@types/d3": "^7.4.3",
+    "d3": "^7.9.0",
     "firebase": "^12.19.0",
     "firebase-admin": "^14.4.0",
     "lucide-react": "^1.48.0",

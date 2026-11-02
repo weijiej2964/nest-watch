@@ -32,3 +32,26 @@ export async function getDataWithAddress(
     throw new Error("Geoclient v2 request failed.");
   }
 }
+
+export async function getSearchSuggestions(address: string) {
+  if (!process.env.GEOCLIENT_V2_PRIMARY_KEY) {
+    throw new Error(`Geoclient api key missing`);
+  }
+
+  const url = new URL("https://api.nyc.gov/geoclient/v2/search");
+  url.searchParams.set("input", address);
+  url.searchParams.set("returnPossiblesWithExact", "true");
+
+  const res = await fetch(url, {
+    headers: {
+      "Ocp-Apim-Subscription-Key": process.env.GEOCLIENT_V2_PRIMARY_KEY,
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`Api request to nyc geoclient failed: ${res.status}`);
+  }
+
+  const data = await res.json();
+
+  return data;
+}
