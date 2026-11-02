@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 
 const navLinks = [
   { href: "/", label: "Search" },
-  { href: "/saved", label: "Saved" },
+  { href: "/profile#bookmarks", label: "Saved" },
   { href: "/about", label: "About" },
 ];
 

@@ -5,6 +5,8 @@ import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import BuildingPhotos from "./BuildingPhotos";
+import BookmarkButton from "./BookmarkButton";
+import PropertyMarketLinks from "./PropertyMarketLinks";
 import "./style.css";
 type Violation = {
   bin?: string;
@@ -117,6 +119,7 @@ function BuildingDetailsContent() {
         <div className="building-summary-content">
         <p className="eyebrow">Property overview</p>
         <h1 className="bName">Building Details</h1>
+        <BookmarkButton bin={bin} address={address} />
 
         <div className="building-info">
           <p>
@@ -136,6 +139,8 @@ function BuildingDetailsContent() {
         </div>
         </div>
       </section>
+
+      <PropertyMarketLinks address={address} />
 
       {noViolations ? <section className="violations-section violations-clear" aria-labelledby="no-violations-title" role="status">
         <div className="violations-clear-icon"><ShieldCheck size={32} aria-hidden="true" /></div>
@@ -163,7 +168,7 @@ function BuildingDetailsContent() {
         {violations.length > 0 && <div className="violations-horizontal">
           {violations.map((violation, index) => (
             <article
-              key={violation.violation_number ?? index}
+              key={`${violation.violation_number ?? "violation"}-${violation.issue_date ?? "undated"}-${index}`}
               className="violation-container"
             >
               <div className="violation-topline">

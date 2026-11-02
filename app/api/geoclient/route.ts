@@ -12,15 +12,25 @@ export async function GET(req: NextRequest) {
 
   try {
     const response = await getDataWithAddress(houseNumber, street, zip);
+    const address = response?.address;
+
+    if (!address?.buildingIdentificationNumber) {
+      console.error("Geoclient returned no building identification number", response);
+      return NextResponse.json(
+        { error: "NYC could not identify a building at that address." },
+        { status: 404 },
+      );
+    }
+
     return NextResponse.json({
-      bbl: response.address.bbl,
-      bin: response.address.buildingIdentificationNumber,
+      bbl: address.bbl ?? null,
+      bin: address.buildingIdentificationNumber,
     });
   } catch (err) {
-    console.log(err);
+    console.error("Geoclient request failed:", err);
     return NextResponse.json(
-      { error: "Geoclient Address API failed" },
-      { status: 500 },
+      { error: "The NYC address service is unavailable. Please try again later." },
+      { status: 502 },
     );
   }
 }

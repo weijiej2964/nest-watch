@@ -8,8 +8,9 @@ export async function getDataWithAddress(
       throw new Error(`Geoclient api key missing`);
     }
 
+    const params = new URLSearchParams({ houseNumber, street, zip });
     const response = await fetch(
-      `https://api.nyc.gov/geoclient/v2/address?houseNumber=${houseNumber}&street=${encodeURIComponent(street)}&zip=${zip}`,
+      `https://api.nyc.gov/geoclient/v2/address?${params.toString()}`,
       {
         headers: {
           "Ocp-Apim-Subscription-Key": process.env.GEOCLIENT_V2_PRIMARY_KEY,
@@ -18,12 +19,16 @@ export async function getDataWithAddress(
     );
 
     if (!response.ok) {
-      throw new Error(`geoclient v2 request failed: ${response.status}`);
+      const responseBody = await response.text();
+      throw new Error(
+        `Geoclient v2 request failed (${response.status}): ${responseBody.slice(0, 200)}`,
+      );
     }
 
     const data = await response.json();
     return data;
   } catch (err) {
-    throw new Error("geoclient v2 fetching gone wrong");
+    if (err instanceof Error) throw err;
+    throw new Error("Geoclient v2 request failed.");
   }
 }

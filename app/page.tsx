@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Search from "@/components/Search";
 import { Navbar } from "@/components/navbar";
@@ -7,18 +8,42 @@ import CityBackdrop from "@/components/CityBackdrop";
 
 export default function Home() {
   const router = useRouter();
+  const [lookupError, setLookupError] = useState("");
+  const [lookingUp, setLookingUp] = useState(false);
 
   async function OnSelectAddress(
     houseNumber: string,
     street: string,
     zip: string,
-  ) {
-    const res = await fetch(
-      `/api/geoclient?houseNumber=${houseNumber}&street=${street}&zip=${zip}`,
-    );
-    const { bbl, bin } = await res.json();
-    const details = new URLSearchParams({ bin, address: `${houseNumber} ${street}, New York, NY ${zip}` });
-    router.push(`/details?${details}`);
+  ): Promise<{ bin: string } | null> {
+    setLookingUp(true);
+    setLookupError("");
+
+    try {
+      const params = new URLSearchParams({ houseNumber, street, zip });
+      const res = await fetch(`/api/geoclient?${params.toString()}`);
+      const data = await res.json();
+
+      if (!res.ok || typeof data.bin !== "string" || !/^\d{7}$/.test(data.bin)) {
+        throw new Error(data.error ?? "Could not identify that building.");
+      }
+
+      const details = new URLSearchParams({
+        bin: data.bin,
+        address: `${houseNumber} ${street}, New York, NY ${zip}`,
+      });
+      router.push(`/details?${details.toString()}`);
+      return { bin: data.bin };
+    } catch (error) {
+      setLookupError(
+        error instanceof Error
+          ? error.message
+          : "Could not load that building. Please try again.",
+      );
+      return null;
+    } finally {
+      setLookingUp(false);
+    }
   }
 
   return (
@@ -43,6 +68,16 @@ export default function Home() {
 
         <div className="mt-10 w-full max-w-md">
           <Search onSelect={OnSelectAddress} />
+          {lookingUp && (
+            <p className="mt-3 text-xs text-white/50" role="status">
+              Loading building records...
+            </p>
+          )}
+          {lookupError && (
+            <p className="mt-3 text-sm text-red-300" role="alert">
+              {lookupError}
+            </p>
+          )}
         </div>
 
         <div className="mt-14 flex items-center gap-8 text-xs text-white/35">

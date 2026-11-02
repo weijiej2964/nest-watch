@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -26,6 +28,8 @@ import {
   LogOut,
   Copy,
   Check,
+  Bookmark,
+  Columns2,
 } from "lucide-react";
 
 import { useAuth } from "@/auth/auth";
@@ -41,7 +45,15 @@ type UserProfile = {
 type RecentSearch = {
   id: string;
   address: string;
+  bin?: string;
   searchedAt?: Timestamp;
+};
+
+type BookmarkRecord = {
+  id: string;
+  bin: string;
+  address: string;
+  savedAt?: Timestamp;
 };
 
 export default function ProfilePage() {
@@ -50,6 +62,9 @@ export default function ProfilePage() {
 
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [recentSearches, setRecentSearches] = useState<RecentSearch[]>([]);
+  const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [violationCounts, setViolationCounts] = useState<Record<string, number | null>>({});
+  const [selectedBookmarkBins, setSelectedBookmarkBins] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -62,6 +77,7 @@ export default function ProfilePage() {
 
   // Copy address state
   const [copiedSearchId, setCopiedSearchId] = useState<string | null>(null);
+  const [savingSearchId, setSavingSearchId] = useState<string | null>(null);
 
   // Redirect users who are not signed in.
   useEffect(() => {
@@ -89,14 +105,21 @@ export default function ProfilePage() {
           user!.uid,
           "recentSearches"
         );
+        const bookmarksRef = collection(db, "users", user!.uid, "bookmarks");
 
-        const [profileSnapshot, searchesSnapshot] = await Promise.all([
+        const [profileSnapshot, searchesSnapshot, bookmarksSnapshot] = await Promise.all([
           getDoc(profileRef),
           getDocs(
             query(
               searchesRef,
               orderBy("searchedAt", "desc"),
               limit(10)
+            )
+          ),
+          getDocs(
+            query(
+              bookmarksRef,
+              orderBy("savedAt", "desc")
             )
           ),
         ]);
@@ -115,11 +138,24 @@ export default function ProfilePage() {
           return {
             id: searchDoc.id,
             address: data.address ?? "Unknown address",
+            bin: data.bin,
             searchedAt: data.searchedAt as Timestamp | undefined,
           };
         });
 
         setRecentSearches(searches);
+
+        setBookmarks(
+          bookmarksSnapshot.docs.map((bookmarkDoc) => {
+            const data = bookmarkDoc.data();
+            return {
+              id: bookmarkDoc.id,
+              bin: data.bin ?? bookmarkDoc.id,
+              address: data.address ?? "Address unavailable",
+              savedAt: data.savedAt as Timestamp | undefined,
+            };
+          })
+        );
       } catch (err) {
         console.error("Failed to load profile:", err);
 
@@ -139,6 +175,109 @@ export default function ProfilePage() {
       cancelled = true;
     };
   }, [user, authLoading]);
+
+  // Load violation counts for saved buildings without requiring a detail-page visit.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadViolationCounts() {
+      const results = await Promise.all(
+        bookmarks.map(async (bookmark) => {
+          try {
+            const response = await fetch(`/api/violations?bin=${encodeURIComponent(bookmark.bin)}`);
+            if (!response.ok) return [bookmark.bin, null] as const;
+            const data = await response.json();
+            return [bookmark.bin, Array.isArray(data) ? data.length : null] as const;
+          } catch (error) {
+            console.error("Failed to load violation count:", error);
+            return [bookmark.bin, null] as const;
+          }
+        }),
+      );
+
+      if (!cancelled) setViolationCounts(Object.fromEntries(results));
+    }
+
+    if (bookmarks.length > 0) void loadViolationCounts();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [bookmarks]);
+
+  function toggleBookmarkForComparison(bin: string) {
+    setSelectedBookmarkBins((previous) => {
+      if (previous.includes(bin)) return previous.filter((item) => item !== bin);
+      if (previous.length >= 3) return previous;
+      return [...previous, bin];
+    });
+  }
+
+  function openComparison() {
+    const params = new URLSearchParams();
+    bookmarks
+      .filter((bookmark) => selectedBookmarkBins.includes(bookmark.bin))
+      .forEach((bookmark) => {
+        params.append("bin", bookmark.bin);
+        params.append("address", bookmark.address);
+      });
+    router.push(`/details/compare?${params.toString()}`);
+  }
+
+  async function handleBookmarkRecentSearch(search: RecentSearch) {
+    if (!user) return;
+
+    setSavingSearchId(search.id);
+
+    try {
+      let bin = search.bin;
+
+      // Older recent-search records did not store the BIN, so resolve it once.
+      if (!bin) {
+        const match = /^(\S+)\s+(.+?),\s+[^,]+,\s+(\d{5})$/.exec(search.address);
+        if (!match) throw new Error("This search does not contain a complete address.");
+
+        const [, houseNumber, street, zip] = match;
+        const response = await fetch(`/api/geoclient?${new URLSearchParams({ houseNumber, street, zip })}`);
+        const data = await response.json();
+        if (!response.ok || typeof data.bin !== "string") {
+          throw new Error(data.error ?? "Could not identify this building.");
+        }
+
+        bin = data.bin;
+        await setDoc(
+          doc(db, "users", user.uid, "recentSearches", search.id),
+          { bin },
+          { merge: true },
+        );
+        setRecentSearches((previous) => previous.map((item) => item.id === search.id ? { ...item, bin } : item));
+      }
+
+      if (!bin) throw new Error("Could not identify this building.");
+      const bookmarkBin = bin;
+      const bookmarkRef = doc(db, "users", user.uid, "bookmarks", bookmarkBin);
+      const alreadySaved = bookmarks.some((bookmark) => bookmark.bin === bookmarkBin);
+
+      if (alreadySaved) {
+        await deleteDoc(bookmarkRef);
+        setBookmarks((previous) => previous.filter((bookmark) => bookmark.bin !== bookmarkBin));
+      } else {
+        await setDoc(bookmarkRef, {
+          bin: bookmarkBin,
+          address: search.address,
+          savedAt: serverTimestamp(),
+        });
+        setBookmarks((previous) => [
+          ...previous,
+          { id: bookmarkBin, bin: bookmarkBin, address: search.address },
+        ]);
+      }
+    } catch (error) {
+      console.error("Failed to update bookmark from recent activity:", error);
+    } finally {
+      setSavingSearchId(null);
+    }
+  }
 
   // Copy an address to the clipboard.
   async function handleCopyAddress(id: string, address: string) {
@@ -341,6 +480,100 @@ export default function ProfilePage() {
           )}
         </section>
 
+        {/* Saved buildings */}
+        <section
+          id="bookmarks"
+          className="mb-8 rounded-xl border border-border bg-card/40 p-6 backdrop-blur-xl md:p-8"
+        >
+          <div className="mb-6 flex items-center gap-3">
+            <div className="flex size-11 items-center justify-center rounded-full border border-border bg-background/60">
+              <Bookmark className="size-5 text-muted-foreground" />
+            </div>
+
+            <div>
+              <h2 className="text-lg font-medium">Saved buildings</h2>
+              <p className="text-sm text-muted-foreground">
+                Buildings you bookmarked for later
+              </p>
+            </div>
+
+            {bookmarks.length >= 2 && (
+              <button
+                type="button"
+                onClick={openComparison}
+                disabled={selectedBookmarkBins.length < 2}
+                className="ml-auto flex shrink-0 items-center gap-2 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Columns2 className="size-4" aria-hidden="true" />
+                Compare {selectedBookmarkBins.length > 0 ? `(${selectedBookmarkBins.length})` : "buildings"}
+              </button>
+            )}
+          </div>
+
+          {bookmarks.length >= 2 && !loading && (
+            <p className="mb-5 text-xs text-muted-foreground">
+              Select 2-3 saved buildings to compare their violation records side by side.
+            </p>
+          )}
+
+          {loading ? (
+            <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              Loading saved buildings...
+            </div>
+          ) : bookmarks.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border px-5 py-10 text-center">
+              <Bookmark className="mx-auto mb-3 size-6 text-muted-foreground" />
+              <p className="text-sm font-medium">No saved buildings yet</p>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Use Save building on a property page to keep it here.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-border">
+              {bookmarks.map((bookmark) => (
+                <div
+                  key={bookmark.id}
+                  className="flex items-start gap-3 py-4 first:pt-0 last:pb-0"
+                >
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={selectedBookmarkBins.includes(bookmark.bin)}
+                    aria-label={`Select ${bookmark.address} for comparison`}
+                    title={selectedBookmarkBins.includes(bookmark.bin) ? "Remove from comparison" : "Add to comparison"}
+                    onClick={() => toggleBookmarkForComparison(bookmark.bin)}
+                    disabled={!selectedBookmarkBins.includes(bookmark.bin) && selectedBookmarkBins.length >= 3}
+                    className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${selectedBookmarkBins.includes(bookmark.bin) ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background/60 hover:bg-accent"}`}
+                  >
+                    {selectedBookmarkBins.includes(bookmark.bin) ? <Check className="size-4" aria-hidden="true" /> : <Bookmark className="size-4" aria-hidden="true" />}
+                  </button>
+
+                  <div className="min-w-0 flex-1">
+                    <Link
+                      href={`/details?${new URLSearchParams({ bin: bookmark.bin, address: bookmark.address })}`}
+                      className="block break-words text-sm font-medium transition hover:text-primary"
+                    >
+                      {bookmark.address}
+                    </Link>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      BIN {bookmark.bin}
+                      {violationCounts[bookmark.bin] === undefined
+                        ? " · Checking violations..."
+                        : violationCounts[bookmark.bin] === null
+                          ? " · Violations unavailable"
+                          : ` · ${violationCounts[bookmark.bin]} violation${violationCounts[bookmark.bin] === 1 ? "" : "s"}`}
+                      {bookmark.savedAt
+                        ? ` · Saved ${bookmark.savedAt.toDate().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}`
+                        : ""}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         {/* Recent activity */}
         <section className="rounded-xl border border-border bg-card/40 p-6 backdrop-blur-xl md:p-8">
           <div className="mb-6 flex items-center gap-3">
@@ -435,6 +668,21 @@ export default function ProfilePage() {
                       <Check className="size-4 text-green-500" />
                     ) : (
                       <Copy className="size-4" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleBookmarkRecentSearch(search)}
+                    disabled={savingSearchId === search.id}
+                    aria-label={search.bin && bookmarks.some((bookmark) => bookmark.bin === search.bin) ? "Remove bookmark" : "Save building"}
+                    title={search.bin && bookmarks.some((bookmark) => bookmark.bin === search.bin) ? "Remove bookmark" : "Save building"}
+                    className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-50"
+                  >
+                    {savingSearchId === search.id ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Bookmark className="size-4" />
                     )}
                   </button>
                 </div>

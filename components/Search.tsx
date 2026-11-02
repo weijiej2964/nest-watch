@@ -18,7 +18,11 @@ import {
 export default function Search({
   onSelect,
 }: {
-  onSelect: Function;
+  onSelect: (
+    houseNumber: string,
+    street: string,
+    zip: string,
+  ) => Promise<{ bin: string } | null>;
 }) {
   const [searchText, setSearchText] = useState("");
   const { user } = useAuth();
@@ -29,7 +33,7 @@ export default function Search({
     useRef<ReturnType<typeof setTimeout> | null>(null);
   const abortController = useRef<AbortController | null>(null);
 
-  async function saveRecentSearch(address: string) {
+  async function saveRecentSearch(address: string, bin?: string) {
     if (!user) return;
 
     const searchesRef = collection(
@@ -41,6 +45,7 @@ export default function Search({
 
     await addDoc(searchesRef, {
       address,
+      ...(bin ? { bin } : {}),
       searchedAt: serverTimestamp(),
     });
 
@@ -160,11 +165,13 @@ export default function Search({
               <li
                 key={i}
                 className="cursor-pointer border-b border-white/[0.06] px-3.5 py-2.5 text-[14px] text-white/80 transition-colors last:border-b-0 hover:bg-white/[0.06] hover:text-white"
-                onClick={() => {
+                onClick={async () => {
                   const houseNumber = s.properties.housenumber;
                   const street = s.properties.street;
                   const postcode = s.properties.postcode;
                   const city = s.properties.city;
+
+                  if (!houseNumber || !street || !postcode) return;
 
                   const address = [
                     [houseNumber, street]
@@ -180,15 +187,15 @@ export default function Search({
                   setSuggestions([]);
 
                   // Keep the existing property lookup.
-                  onSelect(houseNumber, street, postcode);
-
-                  // Save history for signed-in users only.
-                  saveRecentSearch(address).catch((err) => {
+                  try {
+                    const building = await onSelect(houseNumber, street, postcode);
+                    await saveRecentSearch(address, building?.bin);
+                  } catch (err) {
                     console.error(
-                      "Failed to save recent search:",
+                      "Failed to load or save recent search:",
                       err
                     );
-                  });
+                  }
                 }}
               >
                 <span className="text-white">
