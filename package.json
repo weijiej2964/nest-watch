@@ -9,6 +9,7 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@google-cloud/firestore": "^9.4.0",
     "@types/d3": "^7.4.3",
     "d3": "^7.9.0",
     "firebase": "^12.19.0",
