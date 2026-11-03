@@ -29,7 +29,7 @@ import {
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 
 // ---------------------------------------------------------------------------
-// Settings you may want to change
+// Settings
 // ---------------------------------------------------------------------------
 
 const SOCRATA_BASE = "https://data.cityofnewyork.us/resource";
