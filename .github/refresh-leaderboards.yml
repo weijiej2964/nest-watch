@@ -1,0 +1,29 @@
+name: Refresh leaderboards
+
+on:
+  schedule:
+    # Every day at 09:00 UTC (about 4-5 AM in New York).
+    # GitHub cron always uses UTC. Runs can start a few minutes late.
+    - cron: "0 9 * * *"
+  # Adds a "Run workflow" button in the Actions tab for testing.
+  workflow_dispatch: {}
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Fetch NYC data and update Firestore
+        run: npx tsx scripts/refresh-leaderboards.ts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SOCRATA_APP_TOKEN: ${{ secrets.SOCRATA_APP_TOKEN }}
