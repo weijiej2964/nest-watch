@@ -15,6 +15,7 @@ export type LeaderboardRow = {
   zip: string;
   name: string;
   value: string;
+  detail?: string;
   trend?: TrendDirection;
   breakdown?: Breakdown;
 };
@@ -65,7 +66,8 @@ function BreakdownBar({ breakdown }: { breakdown: Breakdown }) {
   );
 }
 
-//the legend showing what color each database is correlated with
+// Shows what the colors in the breakdown bar mean. Render it once above the
+// leaderboards when the bars are visible.
 export function BreakdownLegend() {
   const items = [
     { label: "HPD", color: SOURCE_COLORS.hpd },
@@ -123,7 +125,14 @@ export default function Leaderboard({
                   </div>
 
                   <div className="flex items-center gap-1.5">
-                    <span className="text-sm text-white/70">{row.value}</span>
+                    <div className="flex flex-col items-end">
+                      <span className="text-sm text-white/70">{row.value}</span>
+                      {row.detail && (
+                        <span className="text-xs text-white/35">
+                          {row.detail}
+                        </span>
+                      )}
+                    </div>
                     <TrendIcon trend={row.trend} />
                   </div>
                 </div>

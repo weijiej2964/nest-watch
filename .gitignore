@@ -41,4 +41,4 @@ yarn-error.log*
 next-env.d.ts
 
 # firebase 
-nest-watch-66fb7-firebase-adminsdk-fbsvc-8ff5b56fe3.json
+service-account.json

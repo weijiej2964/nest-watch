@@ -3,15 +3,18 @@
  *
  * What it does:
  *   1. Pulls counts per zip code from NYC Open Data (HPD, DOB, 311).
- *   2. Builds the leaderboard lists (fewest, most, most improved) for
- *      Overall, HPD, DOB and 311.
- *   3. Writes one Firestore document per tab: leaderboards/{overall|hpd|dob|311}
+ *   2. Pulls the number of homes (residential units) per zip from PLUTO,
+ *      so counts can be shown as "per 1,000 homes".
+ *   3. Builds the leaderboard lists (fewest, most, most improved) for
+ *      Overall, HPD, DOB and 311. "Fewest" and "most" are built two ways:
+ *      by rate (per 1,000 homes) and by total count.
+ *   4. Writes one Firestore document per tab: leaderboards/{overall|hpd|dob|311}
  *
  * Run from the repo root:
  *   npx tsx scripts/refresh-leaderboards.ts          (fetch + write to Firestore)
  *   npx tsx scripts/refresh-leaderboards.ts --dry    (fetch + print, no write)
  *
- * Environment variables:
+ * Environment variables on github
  *   FIREBASE_SERVICE_ACCOUNT   service account key as a JSON string (used in GitHub Actions)
  *   GOOGLE_APPLICATION_CREDENTIALS   path to the key file (use this when running locally instead)
  *   SOCRATA_APP_TOKEN          optional, free NYC Open Data app token (fewer rate limits)
@@ -38,9 +41,10 @@ const DATASETS = {
   hpd: "wvxf-dwi5", // HPD Housing Maintenance Code Violations
   dob: "eabe-havv", // DOB Complaints Received
   c311: "erm2-nwe9", // 311 Service Requests (2010 to present)
+  pluto: "64uk-42ks", // PLUTO: one row per tax lot, with number of homes
 };
 
-// Column names. If NYC renames a column, fix it here.
+// Column names. needs modification if NYC open data changes col names.
 const FIELDS = {
   hpd: {
     zip: "zip",
@@ -55,6 +59,7 @@ const FIELDS = {
     closed: "closed_date",
     date: "created_date",
   },
+  pluto: { zip: "zipcode", units: "unitsres" },
 };
 
 const COLLECTION = process.env.FIRESTORE_COLLECTION ?? "leaderboards";
@@ -70,6 +75,7 @@ const WINDOW_DAYS = 365;
 const THREE11_AGENCIES: string[] | null = null;
 
 type SourceKey = "hpd" | "dob" | "c311";
+const SOURCE_KEYS: SourceKey[] = ["hpd", "dob", "c311"];
 
 // A zip needs at least this many records in the last 365 days to be ranked.
 // This keeps tiny or non-residential zips (airports, parks) off the boards.
@@ -78,6 +84,11 @@ const MIN_RECENT: Record<SourceKey, number> = { hpd: 25, dob: 10, c311: 25 };
 // A zip needs at least this many records in the year before to be ranked on
 // "Most improved". This stops "4 down to 2" from beating "400 down to 280".
 const MIN_PREVIOUS: Record<SourceKey, number> = { hpd: 50, dob: 20, c311: 50 };
+
+// A zip needs at least this many homes to be ranked "per 1,000 homes".
+// Zips with almost no homes (parks, airports, business districts) would
+// otherwise get huge or meaningless rates.
+const MIN_UNITS = 1000;
 
 const UNITS: Record<SourceKey, { one: string; many: string }> = {
   hpd: { one: "violation", many: "violations" },
@@ -101,18 +112,25 @@ type LeaderboardRow = {
   zip: string;
   name: string;
   value: string;
+  detail?: string;
   trend?: Trend;
   breakdown?: Breakdown;
 };
 
-type Boards = {
+type MetricBoards = {
   fewest: LeaderboardRow[];
   most: LeaderboardRow[];
-  improved: LeaderboardRow[];
 };
 
-type BoardDoc = Boards & { zipCount: number };
+type BoardDoc = {
+  rate: MetricBoards; // ranked per 1,000 homes
+  count: MetricBoards; // ranked by total count
+  improved: LeaderboardRow[]; // year-over-year change (same for both)
+  zipCount: number;
+};
+
 type DocId = "overall" | "hpd" | "dob" | "311";
+type Mode = "rate" | "count";
 
 type Counts = { open: number; cur: number; prev: number };
 
@@ -124,6 +142,7 @@ type SourceResult = {
 type ZipRow = {
   zip: string;
   borough?: string;
+  units: number; // homes (residential units) from PLUTO
   hpd: Counts;
   dob: Counts;
   c311: Counts;
@@ -132,6 +151,7 @@ type ZipRow = {
 type Candidate = {
   zip: string;
   value: string;
+  detail?: string;
   trend: Trend;
   breakdown?: Breakdown;
 };
@@ -148,7 +168,7 @@ type Windows = {
 type Row = Record<string, string | undefined>;
 
 // ---------------------------------------------------------------------------
-// Small helpers
+// Small helper functions
 // ---------------------------------------------------------------------------
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -191,14 +211,25 @@ function formatCount(n: number, unit: { one: string; many: string }) {
   return `${n.toLocaleString("en-US")} ${n === 1 ? unit.one : unit.many}`;
 }
 
+function ratePer1000(count: number, units: number) {
+  return units > 0 ? (count / units) * 1000 : 0;
+}
+
+function formatRate(rate: number) {
+  return `${rate.toLocaleString("en-US", {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  })} per 1,000 homes`;
+}
+
 function meanOf(values: (number | null)[]): number | null {
   const real = values.filter((v): v is number => v !== null);
   if (real.length === 0) return null;
   return real.reduce((a, b) => a + b, 0) / real.length;
 }
 
-// Turns raw counts into a 0..1 position (0 = lowest count, 1 = highest).
-// Equal counts share the same position.
+// Turns raw numbers into a 0..1 position (0 = lowest, 1 = highest).
+// Equal numbers share the same position.
 function percentileRanks(entries: [string, number][]): Map<string, number> {
   const sorted = [...entries].sort((a, b) => a[1] - b[1]);
   const n = sorted.length;
@@ -267,7 +298,7 @@ async function soql(
     try {
       const res = await fetch(url, {
         headers,
-        signal: AbortSignal.timeout(180_000),
+        signal: AbortSignal.timeout(1_800_000),
       });
       if (res.ok) return (await res.json()) as Row[];
 
@@ -474,8 +505,30 @@ async function fetchDob(w: Windows): Promise<SourceResult> {
   return result;
 }
 
+// Number of homes (residential units) per zip, added up from PLUTO tax lots.
+async function fetchUnits(): Promise<Map<string, number>> {
+  const F = FIELDS.pluto;
+  const rows = await soqlAll(DATASETS.pluto, {
+    $select: `${F.zip}, sum(${F.units}) as units`,
+    $group: F.zip,
+    $order: F.zip,
+  });
+  if (rows.length === 0) {
+    throw new Error("PLUTO: the homes-per-zip query returned no rows.");
+  }
+
+  const units = new Map<string, number>();
+  for (const row of rows) {
+    const zip = normalizeZip(row[F.zip]);
+    const n = Number(row.units);
+    if (zip && Number.isFinite(n)) units.set(zip, (units.get(zip) ?? 0) + n);
+  }
+  log(`PLUTO homes: ${units.size} zips`);
+  return units;
+}
+
 // ---------------------------------------------------------------------------
-// Joining the three sources into one table
+// Joining the sources into one table
 // ---------------------------------------------------------------------------
 
 function topBorough(votes?: Map<string, number>): string | undefined {
@@ -495,6 +548,7 @@ function buildTable(
   hpd: SourceResult,
   dob: SourceResult,
   c311: SourceResult,
+  units: Map<string, number>,
 ): ZipRow[] {
   const zips = new Set<string>([
     ...hpd.counts.keys(),
@@ -508,6 +562,7 @@ function buildTable(
     borough:
       topBorough(hpd.boroughVotes.get(zip)) ??
       topBorough(c311.boroughVotes.get(zip)),
+    units: units.get(zip) ?? 0,
     hpd: hpd.counts.get(zip) ?? empty(),
     dob: dob.counts.get(zip) ?? empty(),
     c311: c311.counts.get(zip) ?? empty(),
@@ -526,6 +581,7 @@ function toRows(candidates: Candidate[], nameFor: NameFor): LeaderboardRow[] {
     zip: c.zip,
     name: nameFor(c.zip),
     value: c.value,
+    ...(c.detail ? { detail: c.detail } : {}),
     trend: c.trend,
     ...(c.breakdown ? { breakdown: c.breakdown } : {}),
   }));
@@ -534,27 +590,64 @@ function toRows(candidates: Candidate[], nameFor: NameFor): LeaderboardRow[] {
 const byZip = (a: { zip: string }, b: { zip: string }) =>
   a.zip.localeCompare(b.zip);
 
+// Sorts items two ways (lowest first, highest first) and returns the top rows.
+function fewestAndMost<
+  T extends { zip: string; sortValue: number; candidate: Candidate },
+>(items: T[], nameFor: NameFor): MetricBoards {
+  const fewest = [...items].sort(
+    (a, b) => a.sortValue - b.sortValue || byZip(a, b),
+  );
+  const most = [...items].sort(
+    (a, b) => b.sortValue - a.sortValue || byZip(a, b),
+  );
+  return {
+    fewest: toRows(
+      fewest.map((i) => i.candidate),
+      nameFor,
+    ),
+    most: toRows(
+      most.map((i) => i.candidate),
+      nameFor,
+    ),
+  };
+}
+
+// One source (HPD, DOB or 311), ranked either by rate or by total count.
+// The big number is what the list is ranked by. The small line under it
+// shows the other measure.
+function sourceMetric(
+  eligible: ZipRow[],
+  key: SourceKey,
+  mode: Mode,
+  nameFor: NameFor,
+): MetricBoards {
+  const unit = UNITS[key];
+  const items = eligible.map((z) => {
+    const open = z[key].open;
+    const rate = ratePer1000(open, z.units);
+    const rateText = z.units >= MIN_UNITS ? formatRate(rate) : undefined;
+    const countText = formatCount(open, unit);
+    return {
+      zip: z.zip,
+      sortValue: mode === "rate" ? rate : open,
+      candidate: {
+        zip: z.zip,
+        value: mode === "rate" ? (rateText ?? countText) : countText,
+        detail: mode === "rate" ? countText : rateText,
+        trend: trendFrom(pctChange(z[key])),
+      } as Candidate,
+    };
+  });
+  return fewestAndMost(items, nameFor);
+}
+
 function sourceBoards(
   table: ZipRow[],
   key: SourceKey,
   nameFor: NameFor,
 ): BoardDoc {
-  const unit = UNITS[key];
-  const ranked = table.filter((z) => z[key].cur >= MIN_RECENT[key]);
-
-  const toCandidate = (z: ZipRow): Candidate => ({
-    zip: z.zip,
-    value: formatCount(z[key].open, unit),
-    trend: trendFrom(pctChange(z[key])),
-  });
-
-  const fewest = [...ranked]
-    .sort((a, b) => a[key].open - b[key].open || byZip(a, b))
-    .map(toCandidate);
-
-  const most = [...ranked]
-    .sort((a, b) => b[key].open - a[key].open || byZip(a, b))
-    .map(toCandidate);
+  const countEligible = table.filter((z) => z[key].cur >= MIN_RECENT[key]);
+  const rateEligible = countEligible.filter((z) => z.units >= MIN_UNITS);
 
   const improved = table
     .filter((z) => z[key].prev >= MIN_PREVIOUS[key])
@@ -570,56 +663,77 @@ function sourceBoards(
     );
 
   return {
-    fewest: toRows(fewest, nameFor),
-    most: toRows(most, nameFor),
+    rate: sourceMetric(rateEligible, key, "rate", nameFor),
+    count: sourceMetric(countEligible, key, "count", nameFor),
     improved: toRows(improved, nameFor),
-    zipCount: ranked.length,
+    zipCount: rateEligible.length,
   };
 }
 
-// Overall: each zip gets a score from its position in all three sources
-// (so 311's big numbers can't take over). Low score = cleaner.
-function overallBoards(table: ZipRow[], nameFor: NameFor): BoardDoc {
-  const keys: SourceKey[] = ["hpd", "dob", "c311"];
-
-  const eligible = table.filter((z) =>
-    keys.every((k) => z[k].cur >= MIN_RECENT[k]),
-  );
-
+// Gives each zip one score from its position in all three sources, so one
+// source with big numbers (311) can't take over. Low score = cleaner.
+function scoreZips(
+  eligible: ZipRow[],
+  valueOf: (z: ZipRow, key: SourceKey) => number,
+): Map<string, number> {
   const positions = {} as Record<SourceKey, Map<string, number>>;
-  for (const k of keys) {
-    positions[k] = percentileRanks(
-      eligible.map((z): [string, number] => [z.zip, z[k].open]),
+  for (const key of SOURCE_KEYS) {
+    positions[key] = percentileRanks(
+      eligible.map((z): [string, number] => [z.zip, valueOf(z, key)]),
     );
   }
+  const scores = new Map<string, number>();
+  for (const z of eligible) {
+    const sum = SOURCE_KEYS.reduce(
+      (total, key) => total + (positions[key].get(z.zip) ?? 0),
+      0,
+    );
+    scores.set(z.zip, sum / SOURCE_KEYS.length);
+  }
+  return scores;
+}
 
-  const scored = eligible.map((z) => {
-    const score =
-      keys.reduce((sum, k) => sum + (positions[k].get(z.zip) ?? 0), 0) / 3;
+function overallMetric(
+  eligible: ZipRow[],
+  mode: Mode,
+  nameFor: NameFor,
+): MetricBoards {
+  const scores = scoreZips(eligible, (z, key) =>
+    mode === "rate" ? ratePer1000(z[key].open, z.units) : z[key].open,
+  );
+
+  const items = eligible.map((z) => {
     const total = z.hpd.open + z.dob.open + z.c311.open;
+    const totalText = `${total.toLocaleString("en-US")} open`;
+    const rateText =
+      z.units >= MIN_UNITS
+        ? formatRate(ratePer1000(total, z.units))
+        : undefined;
     return {
       zip: z.zip,
-      score,
+      sortValue: scores.get(z.zip) ?? 0,
       candidate: {
         zip: z.zip,
-        value: `${total.toLocaleString("en-US")} open`,
-        trend: trendFrom(meanOf(keys.map((k) => pctChange(z[k])))),
+        value: mode === "rate" ? (rateText ?? totalText) : totalText,
+        detail: mode === "rate" ? totalText : rateText,
+        trend: trendFrom(meanOf(SOURCE_KEYS.map((k) => pctChange(z[k])))),
         breakdown: { hpd: z.hpd.open, dob: z.dob.open, c311: z.c311.open },
       } as Candidate,
     };
   });
+  return fewestAndMost(items, nameFor);
+}
 
-  const fewest = [...scored]
-    .sort((a, b) => a.score - b.score || byZip(a, b))
-    .map((s) => s.candidate);
-  const most = [...scored]
-    .sort((a, b) => b.score - a.score || byZip(a, b))
-    .map((s) => s.candidate);
+function overallBoards(table: ZipRow[], nameFor: NameFor): BoardDoc {
+  const countEligible = table.filter((z) =>
+    SOURCE_KEYS.every((k) => z[k].cur >= MIN_RECENT[k]),
+  );
+  const rateEligible = countEligible.filter((z) => z.units >= MIN_UNITS);
 
   // For "Most improved" the colored bar shows last year's counts per source.
   const improved = table
-    .filter((z) => keys.every((k) => z[k].prev >= MIN_PREVIOUS[k]))
-    .map((z) => ({ z, pct: meanOf(keys.map((k) => pctChange(z[k]))) }))
+    .filter((z) => SOURCE_KEYS.every((k) => z[k].prev >= MIN_PREVIOUS[k]))
+    .map((z) => ({ z, pct: meanOf(SOURCE_KEYS.map((k) => pctChange(z[k]))) }))
     .filter(
       (x): x is { z: ZipRow; pct: number } => x.pct !== null && x.pct <= -0.01,
     )
@@ -634,14 +748,14 @@ function overallBoards(table: ZipRow[], nameFor: NameFor): BoardDoc {
     );
 
   return {
-    fewest: toRows(fewest, nameFor),
-    most: toRows(most, nameFor),
+    rate: overallMetric(rateEligible, "rate", nameFor),
+    count: overallMetric(countEligible, "count", nameFor),
     improved: toRows(improved, nameFor),
-    zipCount: eligible.length,
+    zipCount: rateEligible.length,
   };
 }
 
-// maps zips to neighborhood name
+// Optional file: { "10282": "Battery Park City", ... }
 // Zips that are not in it fall back to their borough name.
 function loadZipNames(): Record<string, string> {
   const file = path.join(process.cwd(), "scripts", "zip-names.json");
@@ -691,6 +805,8 @@ async function writeDocs(docs: Record<DocId, BoardDoc>, w: Windows) {
   const db = getDb();
   const batch = db.batch(); // all four documents are saved together, or not at all
   for (const id of Object.keys(docs) as DocId[]) {
+    // batch.set replaces the whole document, so fields from older versions
+    // of this script are removed automatically.
     batch.set(db.collection(COLLECTION).doc(id), {
       source: id,
       label: LABELS[id],
@@ -718,19 +834,22 @@ async function main() {
   const H = FIELDS.hpd;
   const D = FIELDS.dob;
   const C = FIELDS.c311;
+  const P = FIELDS.pluto;
   await Promise.all([
     checkFields("HPD", DATASETS.hpd, [H.zip, H.borough, H.status, H.date]),
     checkFields("DOB", DATASETS.dob, [D.zip, D.status, D.date]),
     checkFields("311", DATASETS.c311, [C.zip, C.borough, C.closed, C.date]),
+    checkFields("PLUTO", DATASETS.pluto, [P.zip, P.units]),
   ]);
 
-  const [hpd, dob, c311] = await Promise.all([
+  const [hpd, dob, c311, units] = await Promise.all([
     fetchHpd(w),
     fetchDob(w),
     fetch311(w),
+    fetchUnits(),
   ]);
 
-  const table = buildTable(hpd, dob, c311);
+  const table = buildTable(hpd, dob, c311, units);
   log(`Joined table: ${table.length} zip codes`);
 
   const docs = buildDocs(table);

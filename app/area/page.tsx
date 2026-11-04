@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import CityBackdrop from "@/components/CityBackdrop";
 import AreaSearch from "@/components/AreaSearch";
@@ -11,15 +11,26 @@ import AreaLeaderboard, {
 } from "@/components/AreaLeaderboard";
 
 type Source = "overall" | "hpd" | "dob" | "311";
+type Metric = "rate" | "count";
 
-type Boards = {
+type MetricBoards = {
   fewest: LeaderboardRow[];
   most: LeaderboardRow[];
-  improved: LeaderboardRow[];
 };
 
+// One document from /api/leaderboards (one per tab).
+// Fields are optional so an old-format document can't crash the page.
+type BoardDoc = {
+  rate?: MetricBoards;
+  count?: MetricBoards;
+  improved?: LeaderboardRow[];
+  updatedAt: string | null;
+};
+
+type LeaderboardData = Partial<Record<Source, BoardDoc>>;
+
 // `noun` is used in the subtitles so the wording fits the data.
-// 311 is complaints from residents, not violations.
+// 311 is complaints from residents, and the DOB data is complaints too.
 const SOURCES: { id: Source; label: string; hint: string; noun: string }[] = [
   {
     id: "overall",
@@ -36,8 +47,8 @@ const SOURCES: { id: Source; label: string; hint: string; noun: string }[] = [
   {
     id: "dob",
     label: "DOB",
-    hint: "Building and construction violations, like illegal work or unsafe structures.",
-    noun: "DOB violations",
+    hint: "Complaints about buildings and construction made to DOB.",
+    noun: "DOB complaints",
   },
   {
     id: "311",
@@ -47,489 +58,86 @@ const SOURCES: { id: Source; label: string; hint: string; noun: string }[] = [
   },
 ];
 
-// Placeholder data until this comes from Firestore / getAreaStats.
-// Overall rows include a breakdown; the single-source tabs don't need one.
-const leaderboards: Record<Source, Boards> = {
-  overall: {
-    fewest: [
-      {
-        rank: 1,
-        zip: "10282",
-        name: "Battery Park City",
-        value: "3 open",
-        trend: "down",
-        breakdown: { hpd: 1, dob: 1, c311: 1 },
-      },
-      {
-        rank: 2,
-        zip: "11201",
-        name: "Brooklyn Heights",
-        value: "5 open",
-        trend: "down",
-        breakdown: { hpd: 2, dob: 1, c311: 2 },
-      },
-      {
-        rank: 3,
-        zip: "10069",
-        name: "Lincoln Square",
-        value: "6 open",
-        trend: "flat",
-        breakdown: { hpd: 2, dob: 1, c311: 3 },
-      },
-      {
-        rank: 4,
-        zip: "11375",
-        name: "Forest Hills",
-        value: "7 open",
-        trend: "down",
-        breakdown: { hpd: 3, dob: 1, c311: 3 },
-      },
-      {
-        rank: 5,
-        zip: "10307",
-        name: "Tottenville",
-        value: "8 open",
-        trend: "flat",
-        breakdown: { hpd: 3, dob: 2, c311: 3 },
-      },
-    ],
-    most: [
-      {
-        rank: 1,
-        zip: "10456",
-        name: "Morrisania",
-        value: "412 open",
-        trend: "up",
-        breakdown: { hpd: 170, dob: 62, c311: 180 },
-      },
-      {
-        rank: 2,
-        zip: "11212",
-        name: "Brownsville",
-        value: "389 open",
-        trend: "up",
-        breakdown: { hpd: 150, dob: 59, c311: 180 },
-      },
-      {
-        rank: 3,
-        zip: "10029",
-        name: "East Harlem",
-        value: "351 open",
-        trend: "flat",
-        breakdown: { hpd: 140, dob: 51, c311: 160 },
-      },
-      {
-        rank: 4,
-        zip: "10468",
-        name: "Fordham",
-        value: "334 open",
-        trend: "up",
-        breakdown: { hpd: 130, dob: 44, c311: 160 },
-      },
-      {
-        rank: 5,
-        zip: "11233",
-        name: "Bedford-Stuyvesant",
-        value: "310 open",
-        trend: "down",
-        breakdown: { hpd: 120, dob: 40, c311: 150 },
-      },
-    ],
-    improved: [
-      {
-        rank: 1,
-        zip: "11206",
-        name: "Williamsburg",
-        value: "−42% YoY",
-        trend: "down",
-        breakdown: { hpd: 40, dob: 30, c311: 50 },
-      },
-      {
-        rank: 2,
-        zip: "10031",
-        name: "Hamilton Heights",
-        value: "−35% YoY",
-        trend: "down",
-        breakdown: { hpd: 60, dob: 20, c311: 70 },
-      },
-      {
-        rank: 3,
-        zip: "11372",
-        name: "Jackson Heights",
-        value: "−28% YoY",
-        trend: "down",
-        breakdown: { hpd: 55, dob: 25, c311: 60 },
-      },
-      {
-        rank: 4,
-        zip: "10453",
-        name: "Mount Eden",
-        value: "−24% YoY",
-        trend: "down",
-        breakdown: { hpd: 80, dob: 20, c311: 90 },
-      },
-      {
-        rank: 5,
-        zip: "11418",
-        name: "Kew Gardens",
-        value: "−19% YoY",
-        trend: "down",
-        breakdown: { hpd: 35, dob: 15, c311: 40 },
-      },
-    ],
-  },
+const METRICS: { id: Metric; label: string }[] = [
+  { id: "rate", label: "Per 1,000 homes" },
+  { id: "count", label: "Total count" },
+];
 
-  hpd: {
-    fewest: [
-      {
-        rank: 1,
-        zip: "10282",
-        name: "Battery Park City",
-        value: "1 violation",
-        trend: "down",
-      },
-      {
-        rank: 2,
-        zip: "11201",
-        name: "Brooklyn Heights",
-        value: "2 violations",
-        trend: "down",
-      },
-      {
-        rank: 3,
-        zip: "10069",
-        name: "Lincoln Square",
-        value: "2 violations",
-        trend: "flat",
-      },
-      {
-        rank: 4,
-        zip: "11375",
-        name: "Forest Hills",
-        value: "3 violations",
-        trend: "down",
-      },
-      {
-        rank: 5,
-        zip: "10307",
-        name: "Tottenville",
-        value: "3 violations",
-        trend: "flat",
-      },
-    ],
-    most: [
-      {
-        rank: 1,
-        zip: "10456",
-        name: "Morrisania",
-        value: "170 violations",
-        trend: "up",
-      },
-      {
-        rank: 2,
-        zip: "11212",
-        name: "Brownsville",
-        value: "150 violations",
-        trend: "up",
-      },
-      {
-        rank: 3,
-        zip: "10029",
-        name: "East Harlem",
-        value: "140 violations",
-        trend: "flat",
-      },
-      {
-        rank: 4,
-        zip: "10468",
-        name: "Fordham",
-        value: "130 violations",
-        trend: "up",
-      },
-      {
-        rank: 5,
-        zip: "11233",
-        name: "Bedford-Stuyvesant",
-        value: "120 violations",
-        trend: "down",
-      },
-    ],
-    improved: [
-      {
-        rank: 1,
-        zip: "11206",
-        name: "Williamsburg",
-        value: "−45% YoY",
-        trend: "down",
-      },
-      {
-        rank: 2,
-        zip: "10031",
-        name: "Hamilton Heights",
-        value: "−38% YoY",
-        trend: "down",
-      },
-      {
-        rank: 3,
-        zip: "10453",
-        name: "Mount Eden",
-        value: "−30% YoY",
-        trend: "down",
-      },
-      {
-        rank: 4,
-        zip: "11372",
-        name: "Jackson Heights",
-        value: "−26% YoY",
-        trend: "down",
-      },
-      {
-        rank: 5,
-        zip: "11418",
-        name: "Kew Gardens",
-        value: "−21% YoY",
-        trend: "down",
-      },
-    ],
-  },
+function formatUpdated(iso: string | null | undefined) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
 
-  dob: {
-    fewest: [
-      {
-        rank: 1,
-        zip: "10282",
-        name: "Battery Park City",
-        value: "1 violation",
-        trend: "flat",
-      },
-      {
-        rank: 2,
-        zip: "11201",
-        name: "Brooklyn Heights",
-        value: "1 violation",
-        trend: "down",
-      },
-      {
-        rank: 3,
-        zip: "10069",
-        name: "Lincoln Square",
-        value: "1 violation",
-        trend: "flat",
-      },
-      {
-        rank: 4,
-        zip: "11375",
-        name: "Forest Hills",
-        value: "1 violation",
-        trend: "down",
-      },
-      {
-        rank: 5,
-        zip: "10307",
-        name: "Tottenville",
-        value: "2 violations",
-        trend: "flat",
-      },
-    ],
-    most: [
-      {
-        rank: 1,
-        zip: "10456",
-        name: "Morrisania",
-        value: "62 violations",
-        trend: "up",
-      },
-      {
-        rank: 2,
-        zip: "11212",
-        name: "Brownsville",
-        value: "59 violations",
-        trend: "up",
-      },
-      {
-        rank: 3,
-        zip: "10029",
-        name: "East Harlem",
-        value: "51 violations",
-        trend: "flat",
-      },
-      {
-        rank: 4,
-        zip: "10468",
-        name: "Fordham",
-        value: "44 violations",
-        trend: "up",
-      },
-      {
-        rank: 5,
-        zip: "11233",
-        name: "Bedford-Stuyvesant",
-        value: "40 violations",
-        trend: "down",
-      },
-    ],
-    improved: [
-      {
-        rank: 1,
-        zip: "11206",
-        name: "Williamsburg",
-        value: "−40% YoY",
-        trend: "down",
-      },
-      {
-        rank: 2,
-        zip: "10031",
-        name: "Hamilton Heights",
-        value: "−33% YoY",
-        trend: "down",
-      },
-      {
-        rank: 3,
-        zip: "11372",
-        name: "Jackson Heights",
-        value: "−29% YoY",
-        trend: "down",
-      },
-      {
-        rank: 4,
-        zip: "10453",
-        name: "Mount Eden",
-        value: "−22% YoY",
-        trend: "down",
-      },
-      {
-        rank: 5,
-        zip: "11418",
-        name: "Kew Gardens",
-        value: "−18% YoY",
-        trend: "down",
-      },
-    ],
-  },
-
-  "311": {
-    fewest: [
-      {
-        rank: 1,
-        zip: "10282",
-        name: "Battery Park City",
-        value: "1 complaint",
-        trend: "down",
-      },
-      {
-        rank: 2,
-        zip: "11201",
-        name: "Brooklyn Heights",
-        value: "2 complaints",
-        trend: "down",
-      },
-      {
-        rank: 3,
-        zip: "10069",
-        name: "Lincoln Square",
-        value: "3 complaints",
-        trend: "flat",
-      },
-      {
-        rank: 4,
-        zip: "11375",
-        name: "Forest Hills",
-        value: "3 complaints",
-        trend: "down",
-      },
-      {
-        rank: 5,
-        zip: "10307",
-        name: "Tottenville",
-        value: "3 complaints",
-        trend: "flat",
-      },
-    ],
-    most: [
-      {
-        rank: 1,
-        zip: "10456",
-        name: "Morrisania",
-        value: "180 complaints",
-        trend: "up",
-      },
-      {
-        rank: 2,
-        zip: "11212",
-        name: "Brownsville",
-        value: "180 complaints",
-        trend: "up",
-      },
-      {
-        rank: 3,
-        zip: "10029",
-        name: "East Harlem",
-        value: "160 complaints",
-        trend: "flat",
-      },
-      {
-        rank: 4,
-        zip: "10468",
-        name: "Fordham",
-        value: "160 complaints",
-        trend: "up",
-      },
-      {
-        rank: 5,
-        zip: "11233",
-        name: "Bedford-Stuyvesant",
-        value: "150 complaints",
-        trend: "down",
-      },
-    ],
-    improved: [
-      {
-        rank: 1,
-        zip: "11206",
-        name: "Williamsburg",
-        value: "−44% YoY",
-        trend: "down",
-      },
-      {
-        rank: 2,
-        zip: "10031",
-        name: "Hamilton Heights",
-        value: "−36% YoY",
-        trend: "down",
-      },
-      {
-        rank: 3,
-        zip: "11372",
-        name: "Jackson Heights",
-        value: "−27% YoY",
-        trend: "down",
-      },
-      {
-        rank: 4,
-        zip: "10453",
-        name: "Mount Eden",
-        value: "−25% YoY",
-        trend: "down",
-      },
-      {
-        rank: 5,
-        zip: "11418",
-        name: "Kew Gardens",
-        value: "−17% YoY",
-        trend: "down",
-      },
-    ],
-  },
-};
+function LeaderboardSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="rounded-2xl border border-white/10 bg-white/[0.03] p-6"
+    >
+      <div className="h-4 w-32 animate-pulse rounded bg-white/10" />
+      <div className="mt-2 h-3 w-24 animate-pulse rounded bg-white/5" />
+      <div className="mt-5 space-y-4">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3">
+            <div className="h-6 w-6 animate-pulse rounded-full bg-white/10" />
+            <div className="h-4 flex-1 animate-pulse rounded bg-white/5" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function AreaStatsPage() {
   const router = useRouter();
 
   const [invalidZip, setInvalidZip] = useState<boolean>(false);
   const [source, setSource] = useState<Source>("overall");
+  const [metric, setMetric] = useState<Metric>("rate");
 
-  const current = leaderboards[source];
+  const [data, setData] = useState<LeaderboardData | null>(null);
+  const [loadError, setLoadError] = useState<boolean>(false);
+  const [reloadKey, setReloadKey] = useState<number>(0);
+
+  // Load the leaderboards once (and again if the person presses "Try again").
+  useEffect(() => {
+    const controller = new AbortController();
+
+    async function load() {
+      try {
+        const response = await fetch("/api/zip-leaderboards", {
+          signal: controller.signal,
+        });
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+        setData((await response.json()) as LeaderboardData);
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;
+        setLoadError(true);
+      }
+    }
+
+    load();
+    return () => controller.abort();
+  }, [reloadKey]);
+
+  function retryLoad() {
+    setLoadError(false);
+    setReloadKey((key) => key + 1);
+  }
+
+  const loading = data === null && !loadError;
+  const current = data?.[source];
   const currentSource = SOURCES.find((s) => s.id === source) ?? SOURCES[0];
+  const updated = formatUpdated(current?.updatedAt);
+  const per = metric === "rate" ? " per 1,000 homes" : "";
 
   async function onSearchArea(zip: string) {
     setInvalidZip(false);
@@ -541,8 +149,8 @@ export default function AreaStatsPage() {
         setInvalidZip(true);
         return;
       }
-      const data = await response.json();
-      if (data === true) {
+      const result = await response.json();
+      if (result === true) {
         router.push(`${AREA_DETAIL_PATH}/${zip}`);
       } else {
         setInvalidZip(true);
@@ -608,31 +216,94 @@ export default function AreaStatsPage() {
 
         <p className="mb-4 max-w-2xl text-center text-xs leading-relaxed text-white/40 sm:text-left">
           {currentSource.hint}
+          {updated && (
+            <span className="text-white/30"> Updated {updated}.</span>
+          )}
         </p>
 
-        {source === "overall" && (
-          <div className="mb-6 flex justify-center sm:justify-start">
-            <BreakdownLegend />
+        <div className="mb-6 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 sm:justify-start">
+          <div
+            role="group"
+            aria-label="Rank by"
+            className="flex items-center gap-2"
+          >
+            <span className="text-xs text-white/40">Rank by</span>
+            {METRICS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                aria-pressed={metric === m.id}
+                onClick={() => setMetric(m.id)}
+                className={`rounded-full border px-3 py-1 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
+                  metric === m.id
+                    ? "border-white/30 bg-white/10 text-white"
+                    : "border-white/10 text-white/50 hover:text-white/80"
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {source === "overall" && !loadError && <BreakdownLegend />}
+        </div>
+
+        {loading && (
+          <div
+            className="mt-2 grid grid-cols-1 gap-6 lg:grid-cols-3"
+            role="status"
+            aria-label="Loading leaderboards"
+          >
+            <LeaderboardSkeleton />
+            <LeaderboardSkeleton />
+            <LeaderboardSkeleton />
           </div>
         )}
 
-        <div className="mt-2 grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <AreaLeaderboard
-            title="Cleanest areas"
-            subtitle={`Fewest open ${currentSource.noun}`}
-            rows={current.fewest}
-          />
-          <AreaLeaderboard
-            title="Highest risk"
-            subtitle={`Most open ${currentSource.noun}`}
-            rows={current.most}
-          />
-          <AreaLeaderboard
-            title="Most improved"
-            subtitle={`Largest year-over-year drop in ${currentSource.noun}`}
-            rows={current.improved}
-          />
-        </div>
+        {loadError && (
+          <div className="mt-2 rounded-2xl border border-white/10 bg-white/[0.03] p-8 text-center">
+            <p className="text-sm text-white/70">
+              We couldn&apos;t load the leaderboards right now.
+            </p>
+            <button
+              type="button"
+              onClick={retryLoad}
+              className="mt-4 rounded-full border border-white/20 px-4 py-1.5 text-sm text-white/80 transition-colors hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {data && (
+          <>
+            <div className="mt-2 grid grid-cols-1 gap-6 lg:grid-cols-3">
+              <AreaLeaderboard
+                title="Cleanest areas"
+                subtitle={`Fewest open ${currentSource.noun}${per}`}
+                rows={current?.[metric]?.fewest ?? []}
+              />
+              <AreaLeaderboard
+                title="Highest risk"
+                subtitle={`Most open ${currentSource.noun}${per}`}
+                rows={current?.[metric]?.most ?? []}
+              />
+              <AreaLeaderboard
+                title="Most improved"
+                subtitle={`Largest year-over-year drop in ${currentSource.noun}`}
+                rows={current?.improved ?? []}
+              />
+            </div>
+
+            <p className="mt-6 max-w-3xl text-center text-xs leading-relaxed text-white/30 sm:text-left">
+              {metric === "rate"
+                ? "Homes are residential units from city tax records. Zips with very few homes are left out. HPD only covers rental buildings, so zips with mostly condos and co-ops can look cleaner than they are. "
+                : "Total counts favor small zips, since bigger zips have more buildings. "}
+              Most improved compares each zip with itself, so it is the same
+              either way.
+            </p>
+          </>
+        )}
       </div>
     </main>
   );
