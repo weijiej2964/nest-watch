@@ -43,3 +43,5 @@ next-env.d.ts
 # local project-report contribution
 /app/details/claudio-contribution.tex
 /app/details/updated-report.tex
+# firebase
+service-account.json
