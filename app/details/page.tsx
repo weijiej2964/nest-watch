@@ -5,6 +5,10 @@ import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import BuildingPhotos from "./BuildingPhotos";
+import BuildingDashboard from "./dashboard";
+import PropertyMarketLinks from "./PropertyMarketLinks";
+import NearbyBuildings from "./NearbyBuildings";
+import BuildingMap from "./BuildingMap";
 import "./style.css";
 type Violation = {
   bin?: string;
@@ -179,7 +183,57 @@ function BuildingDetailsContent() {
         </div>
       </section>
 
-      {noViolations ? (
+      <BuildingMap address={address} />
+      <PropertyMarketLinks address={address} />
+
+      {tab === "overview" && <NearbyBuildings bin={bin} address={address} />}
+
+      <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="Building details views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "overview"}
+          onClick={() => setTab("overview")}
+          className={`rounded-full border px-4 py-2 text-sm transition-colors ${
+            tab === "overview"
+              ? "border-white bg-white text-[#060608]"
+              : "border-white/15 text-white/55 hover:border-white/30 hover:text-white"
+          }`}
+        >
+          DOB overview
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "dashboard"}
+          onClick={() => setTab("dashboard")}
+          className={`rounded-full border px-4 py-2 text-sm transition-colors ${
+            tab === "dashboard"
+              ? "border-white bg-white text-[#060608]"
+              : "border-white/15 text-white/55 hover:border-white/30 hover:text-white"
+          }`}
+        >
+          HPD + DOB insights
+        </button>
+      </div>
+
+      {tab === "dashboard" ? (
+        <section
+          className="rounded-2xl border border-white/10 bg-black/20 p-5 sm:p-8"
+          role="tabpanel"
+          aria-label="HPD and DOB insights"
+        >
+          <div className="mb-6">
+            <p className="eyebrow">Housing and buildings records</p>
+            <h2 className="violation-title">HPD + DOB insights</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-white/45">
+              Compare housing violations from HPD with building complaints and
+              violations from DOB for this building.
+            </p>
+          </div>
+          <BuildingDashboard bin={bin} />
+        </section>
+      ) : noViolations ? (
         <section
           className="violations-section violations-clear"
           aria-labelledby="no-violations-title"
@@ -223,7 +277,7 @@ function BuildingDetailsContent() {
             <div className="violations-horizontal">
               {violations.map((violation, index) => (
                 <article
-                  key={violation.violation_number ?? index}
+                  key={`${violation.violation_number ?? "violation"}-${index}`}
                   className="violation-container"
                 >
                   <div className="violation-topline">
