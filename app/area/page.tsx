@@ -164,7 +164,7 @@ export default function AreaStatsPage() {
     <main className="min-h-screen bg-[#060608]">
       <div className="relative h-[70vh] min-h-[420px] overflow-hidden">
         <CityBackdrop />
-        <div className="relative z-10 mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center">
+        <div className="relative z-10 mx-auto flex h-full max-w-2xl flex-col items-center justify-center px-6 text-center mt-30">
           <p className="text-xs font-medium tracking-wide text-white/50">
             Area statistics
           </p>
