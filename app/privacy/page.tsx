@@ -26,7 +26,7 @@ const sections = [
   {
     title: "Other services we use",
     items: [
-      "Photon suggests addresses as you type, so the text you type is sent to it.",
+      "NYC Geoclient suggests addresses as you type, so the text you type is sent to it.",
       "NYC Geoclient and NYC Open Data look up the building and its records.",
       "Firebase stores accounts, bookmarks and saved area stats.",
     ],
@@ -52,7 +52,7 @@ export default function PrivacyPage() {
     <main className="relative min-h-screen overflow-hidden bg-[#060608]">
       <CityBackdrop />
 
-      <div className="relative z-10 mx-auto w-full max-w-2xl px-6 py-20 mt-10">
+      <div className="relative z-10 mx-auto w-full max-w-2xl px-6 py-20 mt-30">
         <header className="text-center">
           <p className="text-xs font-medium tracking-wide text-white/50">
             Privacy
@@ -96,7 +96,7 @@ export default function PrivacyPage() {
                 href="mailto:contact@example.com"
                 className="text-white/80 underline decoration-white/20 underline-offset-4 hover:text-white"
               >
-                weijie.jiang09@login.cuny.edu
+                placehold for a new gmail.
               </a>
               . We may update this page as the project grows, and the date above
               will change when we do.
