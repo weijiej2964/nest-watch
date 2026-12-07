@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useEffect, useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { MessageSquare, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import BuildingPhotos from "./BuildingPhotos";
@@ -9,6 +9,9 @@ import BuildingDashboard from "./dashboard";
 import PropertyMarketLinks from "./PropertyMarketLinks";
 import NearbyBuildings from "./NearbyBuildings";
 import BuildingMap from "./BuildingMap";
+import BuildingHeatMap from "./BuildingHeatMap";
+import BuildingQuickOverview from "./BuildingQuickOverview";
+import CommunityNotes from "./CommunityNotes";
 import "./style.css";
 type Violation = {
   bin?: string;
@@ -132,6 +135,7 @@ function BuildingDetailsContent() {
   }
 
   const building = violations[0];
+  const validBin = /^\d{7}$/.test(bin);
   const noViolations = !loading && !error && violations.length === 0;
   const boroughs: Record<string, string> = {
     "1": "Manhattan",
@@ -180,10 +184,21 @@ function BuildingDetailsContent() {
               </>
             )}
           </div>
+          {validBin && (
+            <a href="#community-notes" className="building-map-link">
+              <MessageSquare size={16} aria-hidden="true" />
+              Community notes
+            </a>
+          )}
         </div>
       </section>
 
       <BuildingMap address={address} />
+      <BuildingHeatMap bin={bin} address={address} />
+      <BuildingQuickOverview bin={bin} />
+      {validBin && (
+        <CommunityNotes bin={bin} address={address} sample={searchParams.get("notes") === "sample"} />
+      )}
       <PropertyMarketLinks address={address} />
 
       {tab === "overview" && <NearbyBuildings bin={bin} address={address} />}
