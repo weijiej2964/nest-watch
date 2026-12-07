@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 const navLinks = [
   { href: "/", label: "Search" },
   { href: "/area", label: "Area" },
+  { href: "/map", label: "Interactive Map" },
   { href: "/profile#bookmarks", label: "Saved" },
   { href: "/about", label: "About" },
 ];

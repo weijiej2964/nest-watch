@@ -203,7 +203,7 @@ function BuildingDetailsContent() {
 
       {tab === "overview" && <NearbyBuildings bin={bin} address={address} />}
 
-      <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="Building details views">
+      <div className="mb-8 mt-12 flex flex-wrap items-center justify-center gap-3 border-b border-white/20 pb-5" role="tablist" aria-label="Building details views">
         <button
           type="button"
           role="tab"
@@ -228,21 +228,21 @@ function BuildingDetailsContent() {
               : "border-white/15 text-white/55 hover:border-white/30 hover:text-white"
           }`}
         >
-          HPD + DOB insights
+          Dashboard
         </button>
       </div>
 
       {tab === "dashboard" ? (
         <section
-          className="rounded-2xl border border-white/10 bg-black/20 p-5 sm:p-8"
+          className="rounded-2xl border border-white/10 bg-black/20 p-5 pt-8 sm:p-8 sm:pt-10"
           role="tabpanel"
-          aria-label="HPD and DOB insights"
+          aria-label="Dashboard"
         >
           <div className="mb-6">
             <p className="eyebrow">Housing and buildings records</p>
-            <h2 className="violation-title">HPD + DOB insights</h2>
+            <h2 className="violation-title">Dashboard</h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-white/45">
-              Compare housing violations from HPD with building complaints and
+              Compare housing violations from HPD, resident reports from 311 and
               violations from DOB for this building.
             </p>
           </div>

@@ -1,35 +1,48 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export type StatRow = {
-  source: "HPD" | "DOB";
-  date: string; // YYYY-MM-DD (HPD: inspection date, DOB: issue date)
-  category: string; // HPD: "Class A/B/C/I", DOB: violation type
+  source: "HPD" | "DOB" | "311";
+  date: string; // YYYY-MM-DD (HPD: inspection date, DOB: issue date, 311: created date)
+  category: string; // HPD: "Class A/B/C/I", DOB: violation type, 311: complaint type
   open: boolean;
   // HPD only
   issue?: string; // problem type, derived from the violation text
   story?: string; // floor
   apt?: string;
   rent?: boolean; // rent-impairing
-  closed?: string | null; // date the status last changed, only for closed violations
+  closed?: string | null; // date the status last changed, only for closed records
   desc?: string;
 };
 
 const BASE = "https://data.cityofnewyork.us/resource";
 
+// Retries once, so a single slow or failed response does not break a tab.
 async function soda(dataset: string, params: Record<string, string>) {
-  const url = new URL(`${BASE}/${dataset}.json`);
-  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(20000) });
-  if (!res.ok) throw new Error(`${dataset} ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  return (await res.json()) as Record<string, string>[];
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const url = new URL(`${BASE}/${dataset}.json`);
+      Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+      const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(25000) });
+      if (!res.ok) throw new Error(`${dataset} ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      return (await res.json()) as Record<string, string>[];
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
-// DOB dates come as YYYYMMDD, HPD as ISO timestamps.
+// DOB dates come as YYYYMMDD, HPD and 311 as ISO timestamps.
 function toIso(raw?: string): string | null {
   if (!raw) return null;
   const m = /^(\d{4})(\d{2})(\d{2})$/.exec(raw) ?? /^(\d{4})-(\d{2})-(\d{2})/.exec(raw);
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
+
+// Close date counts only if it is real and not before the issue date.
+const validClose = (closed: string | null, date: string) =>
+  closed && closed >= date && closed < "2100" ? closed : null;
 
 // First match wins, so order matters.
 const ISSUES: [string, RegExp][] = [
@@ -53,77 +66,146 @@ function classify(text: string): string {
   return "Other";
 }
 
-export async function GET(request: NextRequest) {
-  const bin = request.nextUrl.searchParams.get("bin");
-  if (!bin || !/^\d{7}$/.test(bin)) {
-    return NextResponse.json({ error: "A valid 7-digit BIN is required." }, { status: 400 });
-  }
+/* ---------- One loader per source ---------- */
 
-  const hpdQuery = (where: string) =>
+async function hpdRows(bin: string): Promise<StatRow[]> {
+  const query = (where: string) =>
     soda("wvxf-dwi5", {
-      $select:
-        "inspectiondate,class,violationstatus,currentstatusdate,novdescription,story,apartment,rentimpairing",
+      $select: "inspectiondate,class,violationstatus,currentstatusdate,novdescription,story,apartment,rentimpairing",
       $where: where,
       $order: "inspectiondate DESC",
       $limit: "5000",
     });
-
-  const [hpd, dob] = await Promise.allSettled([
-    hpdQuery(`bin='${bin}'`).catch(() => hpdQuery(`bin=${bin}`)),
-    soda("hex3-52q6", {
-      $select: "issue_date,violation_category,violation_type",
-      $where: `bin='${bin}'`,
-      $order: "issue_date DESC",
-      $limit: "5000",
-    }),
-  ]);
+  const data = await query(`bin='${bin}'`).catch(() => query(`bin=${bin}`));
 
   const rows: StatRow[] = [];
-
-  if (hpd.status === "fulfilled") {
-    for (const r of hpd.value) {
-      const date = toIso(r.inspectiondate);
-      if (!date || date < "1990-01-01") continue;
-      const open = r.violationstatus === "Open";
-      const closedIso = open ? null : toIso(r.currentstatusdate);
-      const text = (r.novdescription ?? "").replace(/\s+/g, " ").trim();
-      rows.push({
-        source: "HPD",
-        date,
-        category: `Class ${r.class ?? "?"}`,
-        open,
-        issue: classify(text),
-        story: r.story?.trim() || undefined,
-        apt: r.apartment?.trim() || undefined,
-        rent: r.rentimpairing === "Y",
-        closed: closedIso && closedIso >= date && closedIso < "2100" ? closedIso : null,
-        desc: text.slice(0, 160),
-      });
-    }
+  for (const r of data) {
+    const date = toIso(r.inspectiondate);
+    if (!date || date < "1990-01-01") continue;
+    const open = r.violationstatus === "Open";
+    const text = (r.novdescription ?? "").replace(/\s+/g, " ").trim();
+    rows.push({
+      source: "HPD",
+      date,
+      category: `Class ${r.class ?? "?"}`,
+      open,
+      issue: classify(text),
+      story: r.story?.trim() || undefined,
+      apt: r.apartment?.trim() || undefined,
+      rent: r.rentimpairing === "Y",
+      closed: open ? null : validClose(toIso(r.currentstatusdate), date),
+      desc: text.slice(0, 160),
+    });
   }
+  return rows;
+}
 
-  if (dob.status === "fulfilled") {
-    for (const r of dob.value) {
-      const date = toIso(r.issue_date);
-      if (!date) continue;
-      const cat = (r.violation_category ?? "").toUpperCase();
-      rows.push({
-        source: "DOB",
-        date,
-        category:
-          (r.violation_type ?? r.violation_category ?? "").split(/\s{2,}/)[0].trim() || "Unknown",
-        // Assumption: DOB category text contains ACTIVE for unresolved records.
-        open: cat.includes("ACTIVE"),
-      });
-    }
-  }
+// Same dataset as the "DOB overview" tab (/api/violations): DOB Violations, filtered by BIN.
+// If your /api/violations route uses a different dataset id, put that id here.
+const DOB_DATASET = "3h2n-5cm9";
 
-  return NextResponse.json({
-    rows,
-    errors: { HPD: hpd.status === "rejected", DOB: dob.status === "rejected" },
-    details: {
-      HPD: hpd.status === "rejected" ? String(hpd.reason) : null,
-      DOB: dob.status === "rejected" ? String(dob.reason) : null,
-    },
+async function dobRows(bin: string): Promise<StatRow[]> {
+  const data = await soda(DOB_DATASET, {
+    $select: "issue_date,violation_category,violation_type,violation_type_code,description,disposition_date",
+    $where: `bin='${bin}'`,
+    $order: "issue_date DESC",
+    $limit: "5000",
   });
+
+  const rows: StatRow[] = [];
+  for (const r of data) {
+    const date = toIso(r.issue_date);
+    if (!date || date < "1900-01-01") continue;
+    // DOB category text contains ACTIVE for unresolved records (e.g. "V*-DOB VIOLATION - ACTIVE").
+    const open = (r.violation_category ?? "").toUpperCase().includes("ACTIVE");
+    rows.push({
+      source: "DOB",
+      date,
+      category: (r.violation_type || r.violation_type_code || "").split(/\s{2,}/)[0].trim() || "Unknown",
+      open,
+      closed: open ? null : validClose(toIso(r.disposition_date), date),
+      desc: (r.description ?? "").replace(/\s+/g, " ").trim().slice(0, 160),
+    });
+  }
+  return rows;
+}
+
+// 311 has no BIN column, only the tax lot (BBL). Find the lot from the building footprint,
+// and fall back to the HPD record (borough + block + lot).
+async function lotForBin(bin: string): Promise<{ bbl: string | null; failed: boolean }> {
+  let failed = false;
+
+  try {
+    const f = await soda("5zhs-2jue", { $select: "base_bbl", $where: `bin='${bin}'`, $limit: "1" });
+    const digits = (f[0]?.base_bbl ?? "").split(".")[0].replace(/\D/g, "");
+    if (digits.length === 10) return { bbl: digits, failed: false };
+  } catch {
+    failed = true;
+  }
+
+  try {
+    const h = await soda("wvxf-dwi5", { $select: "boroid,block,lot", $where: `bin='${bin}'`, $limit: "1" });
+    const r = h[0];
+    if (r?.boroid && r.block && r.lot) {
+      return { bbl: `${r.boroid}${r.block.padStart(5, "0")}${r.lot.padStart(4, "0")}`, failed: false };
+    }
+  } catch {
+    failed = true;
+  }
+
+  return { bbl: null, failed };
+}
+
+async function rows311(bin: string): Promise<StatRow[]> {
+  const { bbl, failed } = await lotForBin(bin);
+  if (!bbl) {
+    // Only an empty result when the lookups worked and found nothing. A failed lookup is an error.
+    if (failed) throw new Error("Could not find the tax lot for this building.");
+    return [];
+  }
+
+  const data = await soda("erm2-nwe9", {
+    $select: "created_date,closed_date,status,complaint_type,descriptor",
+    $where: `bbl='${bbl}'`,
+    $order: "created_date DESC",
+    $limit: "5000",
+  });
+
+  const rows: StatRow[] = [];
+  for (const r of data) {
+    const date = toIso(r.created_date);
+    if (!date || date < "2000-01-01") continue;
+    const open = (r.status ?? "").toLowerCase() !== "closed";
+    const type = (r.complaint_type ?? "").trim() || "Unknown";
+    rows.push({
+      source: "311",
+      date,
+      category: type,
+      open,
+      issue: type,
+      closed: open ? null : validClose(toIso(r.closed_date), date),
+      desc: (r.descriptor ?? "").trim().slice(0, 160),
+    });
+  }
+  return rows;
+}
+
+/** GET /api/building-stats?bin=1234567&source=HPD|DOB|311 (one source per request, so tabs load separately). */
+export async function GET(request: NextRequest) {
+  const bin = request.nextUrl.searchParams.get("bin");
+  const source = request.nextUrl.searchParams.get("source");
+  if (!bin || !/^\d{7}$/.test(bin)) {
+    return NextResponse.json({ error: "A valid 7-digit BIN is required." }, { status: 400 });
+  }
+  if (source !== "HPD" && source !== "DOB" && source !== "311") {
+    return NextResponse.json({ error: "Unknown source." }, { status: 400 });
+  }
+
+  try {
+    const rows = source === "HPD" ? await hpdRows(bin) : source === "DOB" ? await dobRows(bin) : await rows311(bin);
+    return NextResponse.json({ rows });
+  } catch (error) {
+    console.error(`building-stats ${source} failed:`, error);
+    return NextResponse.json({ error: `${source} data could not be loaded.` }, { status: 502 });
+  }
 }

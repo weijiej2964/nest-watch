@@ -2,6 +2,7 @@ import { adminDb } from "@/auth/firebase/admin";
 
 const NYC_OPEN_DATA = "https://data.cityofnewyork.us/resource";
 const HPD_DATASET = "wvxf-dwi5"; // HPD housing violations
+const DATASET_311 = "erm2-nwe9"; // 311 Service Requests
 const DOB_DATASET = "eabe-havv"; // DOB complaints received
 
 type Row = Record<string, unknown>;
@@ -29,26 +30,33 @@ export type AgencyStats = {
   error?: string;
 };
 
+/** The three data sources, one dashboard tab each. */
+export const AGENCIES = ["hpd", "311", "dob"] as const;
+export type Agency = (typeof AGENCIES)[number];
+export const isAgency = (value: unknown): value is Agency => AGENCIES.includes(value as Agency);
+
+/** Everything one tab needs: the default numbers plus one result per filter combination, keyed "scope|type" (scope: all | open | closed). */
+export type AgencyResult = { stats: AgencyStats; variants: Record<string, AgencyStats> };
+
+/**
+ * What the page receives. Only the first tab (HPD) is filled in up front;
+ * the other tabs are fetched when opened, through /api/area?zip=...&agency=...
+ */
 export type AreaStats = {
   zip: string;
   borough: string;
   months: string[];
-  hpd: AgencyStats;
-  dob: AgencyStats;
-  /** Results for every filter combination, keyed "scope|type" (scope: all | open | closed, type: issue type or "all"). */
-  variants: { hpd: Record<string, AgencyStats>; dob: Record<string, AgencyStats> };
+  results: Partial<Record<Agency, AgencyResult>>;
 };
 
-type AgencyResult = { stats: AgencyStats; variants: Record<string, AgencyStats> };
-
-/** One record from either dataset, in a shared shape. */
+/** One record from any of the three sources, in a shared shape. */
 type PreparedRow = {
   id: string;
   date: string;
   type: string;
   address: string;
   street: string;
-  bin: string;
+  bin: string; // "" when the source has no BIN (311 has none)
   status: string;
   closedDate: string | null;
 };
@@ -77,8 +85,18 @@ const monthKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth()
 
 const titleCase = (text: string) => text.toLowerCase().replace(/(^|[\s/-])([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
 
+/** "HEATING" -> "Heating"; "Noise - Residential" is left as-is (already mixed case). */
+const normalizeLabel = (text: unknown) => {
+  const value = str(text);
+  if (!value) return "Unspecified";
+  return value === value.toUpperCase() ? titleCase(value) : value;
+};
+
 const normalizeAddress = (...parts: unknown[]) =>
   parts.map(str).filter(Boolean).join(" ").replace(/\s+/g, " ").toUpperCase();
+
+/** 311's incident_address has no separate street field, so guess one by dropping a leading house number. */
+const streetFromAddress = (address: string) => titleCase(address.replace(/^\d+[\w-]*\s*/, ""));
 
 function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -174,8 +192,8 @@ async function fetchNYC(dataset: string, params: Record<string, string>): Promis
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
 
   // Responses are several MB, over the 2 MB limit of the Next.js fetch cache. Firestore is our cache instead.
-  const response = await fetch(url.toString(), { cache: "no-store" });
-  if (!response.ok) throw new Error(`NYC Open Data request failed: ${response.status}`);
+  const response = await fetch(url.toString(), { cache: "no-store", signal: AbortSignal.timeout(25_000) });
+  if (!response.ok) throw new Error(`${dataset} request failed: ${response.status}`);
 
   const data: unknown = await response.json();
   if (!Array.isArray(data)) throw new Error("Unexpected NYC Open Data response.");
@@ -188,8 +206,8 @@ const twoYearsAgoIso = () => {
   return start.toISOString().slice(0, 10);
 };
 
-/** HPD violations for a zip, last 24 months. */
-async function getHPD(zip: string): Promise<AgencyResult> {
+/** HPD violations for a zip, last 24 months. This is also where we learn which BINs (buildings) sit in the zip. */
+async function fetchHpdRows(zip: string): Promise<PreparedRow[]> {
   const rows = await fetchNYC(HPD_DATASET, {
     $where: `zip='${zip}' AND inspectiondate >= '${twoYearsAgoIso()}T00:00:00'`,
     $select: "violationid,bin,housenumber,lowhousenumber,streetname,novdescription,inspectiondate,violationstatus,currentstatus,currentstatusdate",
@@ -197,30 +215,55 @@ async function getHPD(zip: string): Promise<AgencyResult> {
     $limit: "50000",
   });
 
-  return buildAgency(
-    rows.map((row) => {
-      const status = str(row.currentstatus) || str(row.violationstatus);
-      return {
-        id: str(row.violationid),
-        date: str(row.inspectiondate),
-        type: hpdType(row.novdescription),
-        address: normalizeAddress(row.housenumber ?? row.lowhousenumber, row.streetname),
-        street: titleCase(str(row.streetname)),
-        bin: str(row.bin),
-        status,
-        // The date the status last changed. It is a proxy for the close date, not proof of repair.
-        closedDate: isClosed(status) && str(row.currentstatusdate) ? str(row.currentstatusdate) : null,
-      };
-    }),
-  );
+  return rows.map((row) => {
+    const status = str(row.currentstatus) || str(row.violationstatus);
+    return {
+      id: str(row.violationid),
+      date: str(row.inspectiondate),
+      type: hpdType(row.novdescription),
+      address: normalizeAddress(row.housenumber ?? row.lowhousenumber, row.streetname),
+      street: titleCase(str(row.streetname)),
+      bin: str(row.bin),
+      status,
+      // The date the status last changed. It is a proxy for the close date, not proof of repair.
+      closedDate: isClosed(status) && str(row.currentstatusdate) ? str(row.currentstatusdate) : null,
+    };
+  });
+}
+
+
+/** 311 service requests for a zip, last 24 months, via the dataset's `incident_zip` field. */
+async function fetch311Rows(zip: string): Promise<PreparedRow[]> {
+  const rows = await fetchNYC(DATASET_311, {
+    $select: "unique_key,created_date,closed_date,complaint_type,incident_address,status",
+    $where: `incident_zip='${zip}' AND created_date >= '${twoYearsAgoIso()}T00:00:00'`,
+    $order: "created_date DESC",
+    $limit: "50000",
+  });
+
+  return rows.map((row) => {
+    const address = normalizeAddress(row.incident_address);
+    return {
+      id: str(row.unique_key),
+      date: str(row.created_date),
+      type: normalizeLabel(row.complaint_type),
+      address,
+      street: streetFromAddress(address),
+      bin: "", // 311 has no BIN; these rows never link to a building page
+      status: str(row.status) || "Unknown",
+      closedDate: str(row.closed_date) || null,
+    };
+  });
 }
 
 /**
  * DOB complaints for a zip, last 24 months.
  * This dataset can store dates as text ("03/15/2025"), where a normal date filter matches nothing.
  * So we try the date filter first, then fall back to matching on the year.
+ * Unlike the old version, a failed request is NOT swallowed into "0 complaints": if every attempt
+ * errors we throw, so the tab shows a retry message instead of silently looking empty.
  */
-async function fetchDobRows(zip: string): Promise<Row[]> {
+async function fetchDobRows(zip: string): Promise<PreparedRow[]> {
   const select = "complaint_number,status,date_entered,complaint_category,disposition_date,disposition_code,house_number,house_street,zip_code,bin";
   const year = new Date().getFullYear();
   const yearMatch = [year, year - 1, year - 2].map((y) => `date_entered like '%${y}%'`).join(" OR ");
@@ -230,37 +273,41 @@ async function fetchDobRows(zip: string): Promise<Row[]> {
     `zip_code='${zip}' AND (${yearMatch})`,
   ];
 
+  let rows: Row[] = [];
+  let lastError: unknown = null;
   for (const where of filters) {
     try {
-      const rows = await fetchNYC(DOB_DATASET, { $where: where, $select: select, $limit: "50000" });
-      if (rows.length) return rows;
-    } catch {
-      // try the next filter
+      rows = await fetchNYC(DOB_DATASET, { $where: where, $select: select, $limit: "50000" });
+      if (rows.length) break;
+    } catch (error) {
+      lastError = error;
+      console.error("DOB query failed:", error);
     }
   }
-  return [];
+  if (!rows.length && lastError) throw lastError;
+
+  return rows.map((row) => {
+    const status = str(row.status);
+    const dispositionDate = str(row.disposition_date);
+    return {
+      id: str(row.complaint_number),
+      date: str(row.date_entered),
+      type: dobType(row.complaint_category),
+      address: normalizeAddress(row.house_number, row.house_street),
+      street: titleCase(str(row.house_street)),
+      bin: str(row.bin),
+      status: status || (dispositionDate ? "Disposition recorded" : "Unknown"),
+      closedDate: dispositionDate || null,
+    };
+  });
 }
 
-async function getDOB(zip: string): Promise<AgencyResult> {
-  const rows = await fetchDobRows(zip);
-
-  return buildAgency(
-    rows.map((row) => {
-      const status = str(row.status);
-      const dispositionDate = str(row.disposition_date);
-      return {
-        id: str(row.complaint_number),
-        date: str(row.date_entered),
-        type: dobType(row.complaint_category),
-        address: normalizeAddress(row.house_number, row.house_street),
-        street: titleCase(str(row.house_street)),
-        bin: str(row.bin),
-        status: status || (dispositionDate ? "Disposition recorded" : "Unknown"),
-        closedDate: dispositionDate || null,
-      };
-    }),
-  );
-}
+const ROW_FETCHERS: Record<Agency, (zip: string) => Promise<PreparedRow[]>> = {
+  hpd: fetchHpdRows,
+  "311": fetch311Rows,
+  dob: fetchDobRows,
+};
+const AGENCY_NAME: Record<Agency, string> = { hpd: "HPD", "311": "311", dob: "DOB" };
 
 /* ---------- statistics ---------- */
 
@@ -317,7 +364,7 @@ function summarize(rows: PreparedRow[], typeSource: PreparedRow[] = rows): Agenc
     .sort((a, b) => b.medianDays - a.medianDays)
     .slice(0, 7);
 
-  // Buildings with the most open records.
+  // Buildings (or, for 311, addresses) with the most open records.
   const buildings = new Map<string, BuildingItem>();
   rows.forEach((row) => {
     if (!row.address) return;
@@ -400,38 +447,19 @@ function boroughFromZip(zip: string): string {
   return "";
 }
 
-/** Fetches NYC Open Data and builds the stats. This is the slow part, so getAreaStats caches it. */
-async function computeAreaStats(zip: string): Promise<AreaStats> {
-  if (!/^\d{5}$/.test(zip)) throw new Error("Invalid ZIP code.");
-
-  const [hpdResult, dobResult] = await Promise.allSettled([getHPD(zip), getDOB(zip)]);
-  const unavailable = (message: string): AgencyResult => ({ stats: emptyStats(message), variants: {} });
-
-  const hpd = hpdResult.status === "fulfilled" ? hpdResult.value : unavailable("HPD data could not be loaded.");
-  const dob = dobResult.status === "fulfilled" ? dobResult.value : unavailable("DOB data could not be loaded.");
-
-  return {
-    zip,
-    borough: boroughFromZip(zip),
-    months: monthPeriods().current.map((item) => item.label),
-    hpd: hpd.stats,
-    dob: dob.stats,
-    variants: { hpd: hpd.variants, dob: dob.variants },
-  };
-}
-
-/* ---------- Firestore cache ---------- */
+/* ---------- Firestore cache (one document per zip AND agency, so a failing source never blocks the others) ---------- */
 
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 1 day
-const CACHE_VERSION = 2; // bump when the AreaStats shape changes, so old cached documents are ignored
+const CACHE_VERSION = 5; // bump when the AgencyResult shape changes, so old cached documents are ignored
+const cacheDoc = (zip: string, agency: Agency) => adminDb.collection("areaStats").doc(`${zip}_${agency}`);
 
-/** Reads cached stats for a zip. Out: stats, or null if missing, expired, an older shape, or unreadable. */
-async function readCache(zip: string): Promise<AreaStats | null> {
+/** Reads cached results. Out: the result, or null if missing, expired, an older shape, or unreadable. */
+async function readCache(zip: string, agency: Agency): Promise<AgencyResult | null> {
   try {
-    const snap = await adminDb.collection("areaStats").doc(zip).get();
+    const snap = await cacheDoc(zip, agency).get();
     if (!snap.exists) return null;
 
-    const { data, updatedAt, version } = snap.data() as { data: AreaStats; updatedAt: number; version?: number };
+    const { data, updatedAt, version } = snap.data() as { data: AgencyResult; updatedAt: number; version?: number };
     const isFresh = Date.now() - updatedAt < CACHE_MAX_AGE_MS;
     return isFresh && version === CACHE_VERSION ? data : null;
   } catch (error) {
@@ -440,11 +468,11 @@ async function readCache(zip: string): Promise<AreaStats | null> {
   }
 }
 
-/** Saves stats for a zip. Failures are only logged, because the cache is just a speed-up. */
-async function writeCache(zip: string, stats: AreaStats): Promise<void> {
+/** Saves results. Failures are only logged, because the cache is just a speed-up. */
+async function writeCache(zip: string, agency: Agency, result: AgencyResult): Promise<void> {
   try {
-    await adminDb.collection("areaStats").doc(zip).set({
-      data: JSON.parse(JSON.stringify(stats)), // drops undefined values, which Firestore rejects
+    await cacheDoc(zip, agency).set({
+      data: JSON.parse(JSON.stringify(result)), // drops undefined values, which Firestore rejects
       updatedAt: Date.now(),
       version: CACHE_VERSION,
     });
@@ -453,17 +481,36 @@ async function writeCache(zip: string, stats: AreaStats): Promise<void> {
   }
 }
 
-/** Stats for a zip: from the cache when fresh, otherwise freshly computed and cached. */
-export async function getAreaStats(zip: string): Promise<AreaStats> {
+/* ---------- public API ---------- */
+
+/**
+ * Results for ONE tab of one zip: from the cache when fresh, otherwise fetched, computed and cached.
+ * A failed fetch comes back as a result with `stats.error` set (and is not cached), so the tab can offer a retry.
+ */
+export async function getAgencyResult(zip: string, agency: Agency): Promise<AgencyResult> {
   if (!/^\d{5}$/.test(zip)) throw new Error("Invalid ZIP code.");
 
-  const cached = await readCache(zip);
+  const cached = await readCache(zip, agency);
   if (cached) return cached;
 
-  const stats = await computeAreaStats(zip);
+  try {
+    const result = buildAgency(await ROW_FETCHERS[agency](zip));
+    await writeCache(zip, agency, result);
+    return result;
+  } catch (error) {
+    console.error(`${agency} stats failed for ${zip}:`, error);
+    return { stats: emptyStats(`${AGENCY_NAME[agency]} data could not be loaded. Please try again.`), variants: {} };
+  }
+}
 
-  // Do not cache a result where one source failed, or the gap would stay for a whole day.
-  if (!stats.hpd.error && !stats.dob.error) await writeCache(zip, stats);
+/** What the page loads up front: only the first tab. The other tabs load when opened, through /api/area?agency=. */
+export async function getAreaStats(zip: string, firstTab: Agency = "hpd"): Promise<AreaStats> {
+  if (!/^\d{5}$/.test(zip)) throw new Error("Invalid ZIP code.");
 
-  return stats;
+  return {
+    zip,
+    borough: boroughFromZip(zip),
+    months: monthPeriods().current.map((item) => item.label),
+    results: { [firstTab]: await getAgencyResult(zip, firstTab) },
+  };
 }
