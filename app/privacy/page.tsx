@@ -96,7 +96,7 @@ export default function PrivacyPage() {
                 href="example@gmail.com"
                 className="text-white/80 underline decoration-white/20 underline-offset-4 hover:text-white"
               >
-                placehold for a new gmail.
+                Placeholder for now.
               </a>
               . We may update this page as the project grows, and the date above
               will change when we do.
