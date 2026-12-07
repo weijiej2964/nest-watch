@@ -15,22 +15,8 @@ export type StatRow = {
   desc?: string;
 };
 
-// NYC Open Data often answers 503/429 when it is busy. Retry those with a short wait; timeouts and other errors are not retried.
-const RETRY_DELAYS_MS = [1500, 4000];
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const isBusy = (error: unknown) => error instanceof Error && /request failed: (429|5\d\d)\b/.test(error.message);
-
 // Short cache: stats should stay fresh, but a repeat visit within the hour should not hit NYC Open Data again.
-async function soda(dataset: string, params: Record<string, string>) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await sodaFetch(dataset, params, { revalidate: 3600 });
-    } catch (error) {
-      if (attempt >= RETRY_DELAYS_MS.length || !isBusy(error)) throw error;
-      await sleep(RETRY_DELAYS_MS[attempt]);
-    }
-  }
-}
+const soda = (dataset: string, params: Record<string, string>) => sodaFetch(dataset, params, { revalidate: 3600 });
 
 // DOB dates come as YYYYMMDD, HPD and 311 as ISO timestamps.
 function toIso(raw?: string): string | null {

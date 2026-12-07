@@ -91,12 +91,12 @@ export default function PrivacyPage() {
           <section className="border-t border-white/10 pt-6">
             <h2 className="text-lg font-light text-white">Questions</h2>
             <p className="mt-4 text-[15px] leading-relaxed text-white/50">
-              Email us at{" "}
+              Email us at{""}
               <a
-                href="mailto:contact@example.com"
+                href="example@gmail.com"
                 className="text-white/80 underline decoration-white/20 underline-offset-4 hover:text-white"
               >
-                placehold for a new gmail.
+                Placeholder for now.
               </a>
               . We may update this page as the project grows, and the date above
               will change when we do.

@@ -1,16 +1,27 @@
 "use client";
 
-import { useState, type SubmitEvent } from "react";
+import { Suspense, useState, type SubmitEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Loader2 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { Skyline } from "@/components/skyline-background";
 import { useAuth } from "@/auth/auth";
+import { buildingNotesLinks } from "@/auth/building-notes-links";
 
 export default function RegisterPage() {
+  return (
+    <Suspense fallback={<p role="status">Loading registration form...</p>}>
+      <RegisterForm />
+    </Suspense>
+  );
+}
+
+function RegisterForm() {
   const { register } = useAuth();
   const router = useRouter();
+  const params = useSearchParams();
+  const links = buildingNotesLinks(params.get("bin"), params.get("address"));
 
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -56,7 +67,7 @@ export default function RegisterPage() {
 
       await register(email.trim(), password, cleanUsername);
 
-      router.push("/");
+      router.push(links.afterAuth);
     } catch (err) {
       console.error(err);
 
@@ -246,7 +257,7 @@ export default function RegisterPage() {
             <p className="mt-6 border-t border-border pt-6 text-sm text-muted-foreground">
               Already registered?{" "}
               <Link
-                href="/login"
+                href={links.login}
                 className="text-foreground underline-offset-4 hover:underline"
               >
                 Sign in

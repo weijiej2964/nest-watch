@@ -1,16 +1,27 @@
 "use client";
 
-import { useState, type SubmitEvent } from "react";
+import { Suspense, useState, type SubmitEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, Loader2 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { Skyline } from "@/components/skyline-background";
 import { useAuth } from "@/auth/auth";
+import { buildingNotesLinks } from "@/auth/building-notes-links";
 
 export default function LoginPage() {
+  return (
+    <Suspense fallback={<p role="status">Loading sign-in form...</p>}>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const { login } = useAuth();
   const router = useRouter();
+  const params = useSearchParams();
+  const links = buildingNotesLinks(params.get("bin"), params.get("address"));
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -38,7 +49,7 @@ export default function LoginPage() {
 
       await login(email, password);
 
-      router.push("/");
+      router.push(links.afterAuth);
     } catch (err) {
       console.error(err);
 
@@ -191,7 +202,7 @@ export default function LoginPage() {
             <p className="mt-6 border-t border-border pt-6 text-sm text-muted-foreground">
               Don't have an account?{" "}
               <Link
-                href="/register"
+                href={links.register}
                 className="text-foreground underline-offset-4 hover:underline"
               >
                 Create an account

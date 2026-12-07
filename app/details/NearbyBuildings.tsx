@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Building2, MapPin } from "lucide-react";
+import { ArrowUpRight, Building2, MapPin, RotateCw } from "lucide-react";
+import { fetchJson } from "./fetchJson";
 import { useEffect, useState } from "react";
 
 type NearbyBuilding = {
@@ -17,13 +18,12 @@ type NearbyBuilding = {
 export default function NearbyBuildings({ bin, address }: { bin: string; address: string }) {
   const [buildings, setBuildings] = useState<NearbyBuilding[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/nearby-buildings?${new URLSearchParams({ bin, address })}`, { signal: controller.signal })
-      .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error);
+    fetchJson<{ buildings?: NearbyBuilding[] }>(`/api/nearby-buildings?${new URLSearchParams({ bin, address })}`, { signal: controller.signal })
+      .then((data) => {
         setBuildings(Array.isArray(data.buildings) ? data.buildings : []);
         setStatus("ready");
       })
@@ -31,11 +31,24 @@ export default function NearbyBuildings({ bin, address }: { bin: string; address
         if (!controller.signal.aborted) setStatus("error");
       });
     return () => controller.abort();
-  }, [bin, address]);
+  }, [bin, address, attempt]);
 
   if (status === "loading") return <section className="nearby-section" aria-busy="true"><p className="eyebrow">Nearby buildings</p><p className="nearby-state">Looking for buildings with violations nearby...</p></section>;
-  if (status === "error") return <section className="nearby-section"><p className="eyebrow">Nearby buildings</p><p className="nearby-state">Nearby building records are unavailable right now.</p></section>;
-  if (!buildings.length) return null;
+  if (status === "error") {
+    return (
+      <section className="nearby-section">
+        <p className="eyebrow">Nearby buildings</p>
+        <div className="details-retry nearby-state" role="alert">
+          <span>Nearby building records could not be loaded.</span>
+          <button type="button" className="details-retry-button" onClick={() => { setStatus("loading"); setAttempt((n) => n + 1); }}>
+            <RotateCw size={14} aria-hidden="true" />
+            Try again
+          </button>
+        </div>
+      </section>
+    );
+  }
+  if (!buildings.length) return <section className="nearby-section"><p className="eyebrow">Nearby buildings</p><p className="nearby-state">No nearby buildings have HPD violation records.</p></section>;
 
   return (
     <section className="nearby-section" aria-labelledby="nearby-buildings-title">
