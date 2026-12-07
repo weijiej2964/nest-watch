@@ -1,31 +1,35 @@
 "use client";
 
-import { BarChart3 } from "lucide-react";
+import { BarChart3, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { BuildingComparison } from "@/app/api/building-heat-map/route";
+import { loadHeatMapData } from "./heatMapData";
 
 function count(value: number) {
   return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(1);
 }
 
-export default function BuildingQuickOverview({ bin }: { bin: string }) {
+export default function BuildingQuickOverview({ bin, address }: { bin: string; address: string }) {
   const [comparison, setComparison] = useState<BuildingComparison | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch(`/api/building-heat-map?${new URLSearchParams({ bin })}`, { signal: controller.signal })
-      .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error ?? "Could not load comparison.");
+    let active = true;
+    loadHeatMapData(bin, address, attempt > 0)
+      .then((data) => {
+        if (!active) return;
+        if (data.comparisonFailed) throw new Error("Comparison failed to load.");
         setComparison(data.comparison ?? null);
         setStatus("ready");
       })
       .catch(() => {
-        if (!controller.signal.aborted) setStatus("error");
+        if (active) setStatus("error");
       });
-    return () => controller.abort();
-  }, [bin]);
+    return () => {
+      active = false;
+    };
+  }, [bin, address, attempt]);
 
   return (
     <section className="building-quick-overview" aria-labelledby="building-quick-overview-title">
@@ -36,7 +40,15 @@ export default function BuildingQuickOverview({ bin }: { bin: string }) {
         <p className="eyebrow">Quick read</p>
         <h2 id="building-quick-overview-title">How this building compares</h2>
         {status === "loading" && <p className="building-quick-overview-copy">Comparing this building with others on the same block...</p>}
-        {status === "error" && <p className="building-quick-overview-copy">Block comparison is unavailable right now.</p>}
+        {status === "error" && (
+          <div className="details-retry building-quick-overview-copy" role="alert">
+            <span>The block comparison could not be loaded.</span>
+            <button type="button" className="details-retry-button" onClick={() => { setStatus("loading"); setAttempt((n) => n + 1); }}>
+              <RotateCw size={14} aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+        )}
         {status === "ready" && !comparison && <p className="building-quick-overview-copy">There is not enough block-level data to make a fair comparison yet.</p>}
         {status === "ready" && comparison && (
           <>

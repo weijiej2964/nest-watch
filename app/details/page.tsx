@@ -195,7 +195,7 @@ function BuildingDetailsContent() {
 
       <BuildingMap address={address} />
       <BuildingHeatMap bin={bin} address={address} />
-      <BuildingQuickOverview bin={bin} />
+      <BuildingQuickOverview bin={bin} address={address} />
       {validBin && (
         <CommunityNotes bin={bin} address={address} sample={searchParams.get("notes") === "sample"} />
       )}

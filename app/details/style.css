@@ -587,3 +587,10 @@ body:has(.gallery-dialog[open]) { overflow: hidden; }
   .building-summary-content { padding: 24px; }
   .gallery-expanded-photo { height: 60dvh; }
 }
+
+/* "Try again" row shown when a section's data fails to load. */
+.details-retry { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
+.nearby-state.details-retry, .building-quick-overview-copy.details-retry { justify-content: flex-start; }
+.details-retry-button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border: 1px solid var(--details-line); border-radius: 8px; background: var(--secondary); color: var(--details-ink); font-size: 12px; cursor: pointer; }
+.details-retry-button:hover { background: color-mix(in srgb, var(--secondary) 80%, white); }
+.details-retry-button:focus-visible { outline: 2px solid var(--details-accent); outline-offset: 2px; }

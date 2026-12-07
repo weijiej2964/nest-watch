@@ -1,15 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-
-type HpdRecord = {
-  bin?: string;
-  housenumber?: string;
-  lowhousenumber?: string;
-  streetname?: string;
-  zip?: string;
-  violationid?: string;
-  violationstatus?: string;
-  inspectiondate?: string;
-};
+import {
+  buildingsWhere,
+  distanceKm,
+  isPlaceholderBin,
+  locateBuilding,
+  neighbourZips,
+  soqlQuote,
+  zipFromAddress,
+  type BuildingLocation,
+} from "@/lib/buildingLocation";
 
 type NearbyBuilding = {
   bin: string;
@@ -21,10 +20,13 @@ type NearbyBuilding = {
   relation: "same street" | "nearby in ZIP";
 };
 
+const RESULTS = 6;
+
 function normalizeStreet(value: string) {
   return value
     .toUpperCase()
     .replace(/[^A-Z0-9 ]/g, " ")
+    .replace(/\b(\d+)(ST|ND|RD|TH)\b/g, "$1")
     .replace(/\b(STREET|ST)\b/g, "ST")
     .replace(/\b(AVENUE|AVE)\b/g, "AVE")
     .replace(/\b(ROAD|RD)\b/g, "RD")
@@ -38,10 +40,14 @@ function numericHouseNumber(value?: string) {
   return match ? Number(match[0]) : null;
 }
 
-function formatDate(value?: string) {
-  if (!value) return null;
-  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : value.slice(0, 10);
+const day = (value?: string) => value?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? null;
+
+async function buildingsInZips(zips: string[]) {
+  if (!zips.length) return [];
+  return buildingsWhere(`zip in(${zips.map(soqlQuote).join(",")})`, {
+    $order: "violation_count DESC",
+    $limit: "3000",
+  });
 }
 
 export async function GET(request: NextRequest) {
@@ -55,66 +61,57 @@ export async function GET(request: NextRequest) {
   const addressMatch = address.match(/^\s*(\d+[A-Z-]*)\s+(.+?)(?:,|$)/i);
   const targetNumber = numericHouseNumber(addressMatch?.[1]);
   const targetStreet = normalizeStreet(addressMatch?.[2] ?? "");
-  const zip = address.match(/\b(\d{5})\b(?:[^\d]*$|$)/)?.[1];
-
-  const url = new URL("https://data.cityofnewyork.us/resource/wvxf-dwi5.json");
-  url.searchParams.set(
-    "$select",
-    "bin,housenumber,lowhousenumber,streetname,zip,violationid,violationstatus,inspectiondate",
-  );
-  url.searchParams.set(
-    "$where",
-    zip ? `zip='${zip}'` : targetStreet ? `upper(streetname)='${targetStreet}'` : `bin!='${bin}'`,
-  );
-  url.searchParams.set("$order", "inspectiondate DESC");
-  url.searchParams.set("$limit", "5000");
+  const addressZip = zipFromAddress(address);
 
   try {
-    const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(20000) });
-    if (!response.ok) throw new Error("NYC Open Data did not respond successfully.");
-    const records = (await response.json()) as HpdRecord[];
-    const grouped = new Map<string, { record: HpdRecord; ids: Set<string>; open: number; latest: string | null }>();
+    // Locating the building gives distances to sort by, and a way out when the address ZIP has
+    // no neighbours (10118 is only the Empire State Building) or the address has no ZIP at all.
+    const locationPromise: Promise<BuildingLocation | null> = locateBuilding(bin, address).catch(() => null);
+    const others = (list: Record<string, string>[]) =>
+      list.filter((row) => row.bin && row.bin !== bin && !isPlaceholderBin(row.bin));
 
-    for (const record of records) {
-      const candidateBin = record.bin?.trim();
-      if (!candidateBin || candidateBin === bin) continue;
-      const existing = grouped.get(candidateBin);
-      const date = formatDate(record.inspectiondate);
-      if (existing) {
-        if (record.violationid) existing.ids.add(record.violationid);
-        if (record.violationstatus?.toLowerCase() === "open") existing.open += 1;
-        if (date && (!existing.latest || date > existing.latest)) existing.latest = date;
-      } else {
-        grouped.set(candidateBin, {
-          record,
-          ids: new Set(record.violationid ? [record.violationid] : []),
-          open: record.violationstatus?.toLowerCase() === "open" ? 1 : 0,
-          latest: date,
-        });
-      }
+    let rows = addressZip ? await buildingsInZips([addressZip]).catch(() => []) : [];
+    const location = await locationPromise;
+    if (others(rows).length < RESULTS && location) {
+      const zips = (await neighbourZips(location, address)).filter((zip) => zip !== addressZip);
+      if (zips.length) rows = [...rows, ...(await buildingsInZips(zips))];
     }
 
-    const results: NearbyBuilding[] = [...grouped.entries()]
-      .map(([candidateBin, item]) => {
-        const number = numericHouseNumber(item.record.housenumber ?? item.record.lowhousenumber);
-        const sameStreet = Boolean(targetStreet && normalizeStreet(item.record.streetname ?? "") === targetStreet);
-        const distance = sameStreet && targetNumber !== null && number !== null ? Math.abs(number - targetNumber) : 100000;
+    const results: NearbyBuilding[] = others(rows)
+      .map((row) => {
+        const number = numericHouseNumber(row.house);
+        const sameStreet = Boolean(targetStreet && normalizeStreet(row.street ?? "") === targetStreet);
+        const lat = Number(row.lat);
+        const lon = Number(row.lon);
+        const km =
+          location && Number.isFinite(lat) && Number.isFinite(lon) && lat && lon
+            ? distanceKm(location.lat, location.lon, lat, lon)
+            : 50;
+        // Same street sorts first, by how many house numbers away; then everything else by distance.
+        const rank =
+          sameStreet && targetNumber !== null && number !== null ? Math.abs(number - targetNumber) / 1000 : 10 + km;
         return {
-          bin: candidateBin,
-          address: [item.record.housenumber ?? item.record.lowhousenumber, item.record.streetname].filter(Boolean).join(" ") || `BIN ${candidateBin}`,
-          zip: item.record.zip?.trim() || zip || null,
-          violations: item.ids.size || 1,
-          openViolations: item.open,
-          latestViolation: item.latest,
+          bin: row.bin,
+          address: [row.house, row.street].filter(Boolean).join(" ") || `BIN ${row.bin}`,
+          zip: row.zip_code?.trim() || addressZip,
+          violations: Number(row.violation_count) || 0,
+          openViolations: Number(row.open_count) || 0,
+          latestViolation: day(row.latest),
           relation: sameStreet ? ("same street" as const) : ("nearby in ZIP" as const),
-          distance,
+          rank,
         };
       })
-      .sort((a, b) => a.distance - b.distance || b.openViolations - a.openViolations || b.violations - a.violations)
-      .slice(0, 6);
+      .sort((a, b) => a.rank - b.rank || b.openViolations - a.openViolations || b.violations - a.violations)
+      .slice(0, RESULTS)
+      .map((item) => {
+        const { rank, ...building } = item;
+        void rank;
+        return building;
+      });
 
     return NextResponse.json({ buildings: results, source: "NYC HPD Open Data" });
-  } catch {
+  } catch (error) {
+    console.error("nearby-buildings failed:", error);
     return NextResponse.json({ error: "Could not load nearby buildings right now." }, { status: 500 });
   }
 }

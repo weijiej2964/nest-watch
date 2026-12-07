@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { soda as sodaFetch } from "@/lib/nycSoda";
 
 export type StatRow = {
   source: "HPD" | "DOB" | "311";
@@ -14,24 +15,8 @@ export type StatRow = {
   desc?: string;
 };
 
-const BASE = "https://data.cityofnewyork.us/resource";
-
-// Retries once, so a single slow or failed response does not break a tab.
-async function soda(dataset: string, params: Record<string, string>) {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const url = new URL(`${BASE}/${dataset}.json`);
-      Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-      const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(25000) });
-      if (!res.ok) throw new Error(`${dataset} ${res.status}: ${(await res.text()).slice(0, 300)}`);
-      return (await res.json()) as Record<string, string>[];
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError;
-}
+// Short cache: stats should stay fresh, but a repeat visit within the hour should not hit NYC Open Data again.
+const soda = (dataset: string, params: Record<string, string>) => sodaFetch(dataset, params, { revalidate: 3600 });
 
 // DOB dates come as YYYYMMDD, HPD and 311 as ISO timestamps.
 function toIso(raw?: string): string | null {

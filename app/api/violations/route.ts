@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { soda } from "@/lib/nycSoda";
 
 export async function GET(request: NextRequest) {
   const bin = request.nextUrl.searchParams.get("bin");
@@ -10,44 +11,35 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const nycUrl = new URL(
-    "https://data.cityofnewyork.us/resource/hex3-52q6.json",
-  );
-
-  nycUrl.searchParams.set(
-    "$select",
-    [
-      "bin",
-      "boro",
-      "house_number",
-      "street",
-      "issue_date",
-      "violation_type_code",
-      "violation_type",
-      "violation_number",
-      "violation_category",
-      "description",
-      "disposition_date",
-      "disposition_comments",
-      "ecb_number",
-    ].join(","),
-  );
-
-  nycUrl.searchParams.set("$where", `bin='${bin}'`);
-  nycUrl.searchParams.set("$order", "issue_date DESC");
-  nycUrl.searchParams.set("$limit", "50");
-
   try {
-    const response = await fetch(nycUrl, { cache: "no-store" });
-
-    if (!response.ok) {
-      throw new Error("NYC Open Data did not respond successfully.");
-    }
-
-    const violations = await response.json();
+    const violations = await soda(
+      "hex3-52q6",
+      {
+        $select: [
+          "bin",
+          "boro",
+          "house_number",
+          "street",
+          "issue_date",
+          "violation_type_code",
+          "violation_type",
+          "violation_number",
+          "violation_category",
+          "description",
+          "disposition_date",
+          "disposition_comments",
+          "ecb_number",
+        ].join(","),
+        $where: `bin='${bin}'`,
+        $order: "issue_date DESC",
+        $limit: "50",
+      },
+      { revalidate: 3600 },
+    );
 
     return NextResponse.json(violations);
-  } catch {
+  } catch (error) {
+    console.error("violations failed:", error);
     return NextResponse.json(
       { error: "Could not load violations right now." },
       { status: 500 },

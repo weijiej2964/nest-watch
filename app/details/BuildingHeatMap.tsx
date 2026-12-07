@@ -1,9 +1,10 @@
 "use client";
 
-import { MapPinned } from "lucide-react";
+import { MapPinned, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Map as MapLibreMap } from "maplibre-gl";
 import type { BuildingHeatMapPoint } from "@/app/api/building-heat-map/route";
+import { loadHeatMapData } from "./heatMapData";
 
 const MAPLIBRE_VERSION = "5.7.3";
 const STYLE_URL = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
@@ -51,22 +52,24 @@ export default function BuildingHeatMap({ bin, address }: { bin: string; address
   const mapRef = useRef<MapLibreMap | null>(null);
   const [points, setPoints] = useState<BuildingHeatMapPoint[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const controller = new AbortController();
-    setStatus("loading");
-    fetch(`/api/building-heat-map?${new URLSearchParams({ bin })}`, { signal: controller.signal })
-      .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error ?? "Could not load map data.");
+    let active = true;
+    loadHeatMapData(bin, address, attempt > 0)
+      .then((data) => {
+        if (!active) return;
+        if (data.mapFailed) throw new Error("Map data failed to load.");
         setPoints(Array.isArray(data.points) ? data.points : []);
         setStatus("ready");
       })
       .catch(() => {
-        if (!controller.signal.aborted) setStatus("error");
+        if (active) setStatus("error");
       });
-    return () => controller.abort();
-  }, [bin]);
+    return () => {
+      active = false;
+    };
+  }, [bin, address, attempt]);
 
   useEffect(() => {
     if (!points.length || !containerRef.current) return;
@@ -221,7 +224,17 @@ export default function BuildingHeatMap({ bin, address }: { bin: string; address
         <MapPinned size={22} aria-hidden="true" />
       </div>
       {status === "loading" && <div className="building-heat-map-state" role="status">Loading nearby violation data...</div>}
-      {status === "error" && <div className="building-heat-map-state" role="status">Nearby violation data is unavailable right now.</div>}
+      {status === "error" && (
+        <div className="building-heat-map-state" role="alert">
+          <div className="details-retry">
+            <span>Nearby violation data could not be loaded.</span>
+            <button type="button" className="details-retry-button" onClick={() => { setStatus("loading"); setAttempt((n) => n + 1); }}>
+              <RotateCw size={14} aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+        </div>
+      )}
       {status === "ready" && (
         <>
           <div ref={containerRef} className="building-heat-map-canvas" aria-label="Heat map of HPD violations near this building" />
