@@ -196,14 +196,14 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * NYC Open Data often answers 503/429 when it is busy or when too many anonymous requests come from one IP.
- * So 429 and 5xx responses are retried with a short wait. A free app token (set NYC_OPEN_DATA_APP_TOKEN in
+ * So 429 and 5xx responses are retried with a short wait. A free app token (set SOCRATA_APP_TOKEN in
  * .env.local) gives much higher limits and removes most of these errors. Timeouts are not retried, to stay inside maxDuration.
  */
 async function fetchNYC(dataset: string, params: Record<string, string>): Promise<Row[]> {
   const url = new URL(`${NYC_OPEN_DATA}/${dataset}.json`);
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
 
-  const token = process.env.NYC_OPEN_DATA_APP_TOKEN;
+  const token = process.env.SOCRATA_APP_TOKEN ?? process.env.NYC_OPEN_DATA_APP_TOKEN; // same variable name the rest of the project uses
   const headers: Record<string, string> = token ? { "X-App-Token": token } : {};
 
   let lastError: unknown = new Error(`${dataset} request failed`);
@@ -262,11 +262,16 @@ async function fetchHpdRows(zip: string): Promise<PreparedRow[]> {
 
 
 /**
- * Only 311 requests routed to these agencies are loaded: HPD (heat, plumbing, repairs), DOB (construction)
- * and DEP (water leaks, sewer). Noise, parking, street and trash requests make up most of 311 and are not about
- * the buildings, so skipping them cuts the download by roughly two thirds. Set this to [] to load every request.
+ * Which 311 agencies to load. [] = every 311 request (all metrics, all complaint types).
+ * To load less, list agencies, e.g. ["HPD"] for housing complaints only.
  */
-const AGENCIES_311 = ["HPD", "DOB", "DEP"];
+const AGENCIES_311: string[] = [];
+/**
+ * Cap on 311 rows, to keep the download fast. Newest rows come first, so in a very busy zip the OLDEST months get
+ * cut off, which makes the 12-month total and the change vs. previous year too low. The terminal prints a warning
+ * when the cap is hit. Raise it for more accuracy, lower it for more speed.
+ */
+const LIMIT_311 = 15000;
 
 /** 311 service requests for a zip, last 24 months, via the dataset's `incident_zip` field. */
 async function fetch311Rows(zip: string): Promise<PreparedRow[]> {
@@ -275,8 +280,9 @@ async function fetch311Rows(zip: string): Promise<PreparedRow[]> {
     $select: "unique_key,created_date,closed_date,complaint_type,incident_address,status",
     $where: `incident_zip='${zip}' AND created_date >= '${twoYearsAgoIso()}T00:00:00'${agencyFilter}`,
     $order: "created_date DESC",
-    $limit: "50000",
+    $limit: String(LIMIT_311),
   });
+  if (rows.length >= LIMIT_311) console.warn(`311 ${zip}: hit the ${LIMIT_311}-row cap, the oldest months are missing`);
 
   return rows.map((row) => {
     const address = normalizeAddress(row.incident_address);
@@ -303,22 +309,33 @@ async function fetch311Rows(zip: string): Promise<PreparedRow[]> {
 async function fetchDobRows(zip: string): Promise<PreparedRow[]> {
   const select = "complaint_number,status,date_entered,complaint_category,disposition_date,disposition_code,house_number,house_street,zip_code,bin";
   const year = new Date().getFullYear();
-  const yearMatch = [year, year - 1, year - 2].map((y) => `date_entered like '%${y}%'`).join(" OR ");
 
-  // Tried in order, the first one that returns rows wins. The later ones cover zip values stored with extra
-  // characters ("10075-1234") or as a number, in case the plain match finds nothing.
-  const filters = [
-    `zip_code='${zip}' AND date_entered >= '${twoYearsAgoIso()}T00:00:00'`,
-    `zip_code='${zip}' AND (${yearMatch})`,
-    `zip_code like '${zip}%' AND (${yearMatch})`,
-    `zip_code=${zip} AND (${yearMatch})`,
-  ];
+  // Same check the leaderboard script uses: look at one real date to see whether the column is text ("03/15/2025")
+  // or a real timestamp, because the two need different filters. Defaults to text if the check itself fails.
+  let isText = true;
+  try {
+    const sample = await fetchNYC(DOB_DATASET, { $select: "date_entered", $where: "date_entered IS NOT NULL", $limit: "1" });
+    if (sample.length) isText = /^\d{2}\/\d{2}\/\d{4}/.test(str(sample[0].date_entered));
+    console.log(`DOB date column looks like ${isText ? "text (MM/DD/YYYY)" : "a timestamp"}`);
+  } catch (error) {
+    console.error("DOB date check failed:", error);
+  }
+
+  const dateFilter = isText
+    ? [year, year - 1, year - 2].map((y) => `date_entered like '%/${y}'`).join(" OR ")
+    : `date_entered >= '${twoYearsAgoIso()}T00:00:00'`;
+
+  // Tried in order, the first one that returns rows wins. The second covers zips stored with extra
+  // characters ("10075-1234"), in case the exact match finds nothing.
+  const filters = [`zip_code='${zip}' AND (${dateFilter})`, `zip_code like '${zip}%' AND (${dateFilter})`];
 
   let rows: Row[] = [];
   let lastError: unknown = null;
+  let anySucceeded = false;
   for (const where of filters) {
     try {
       rows = await fetchNYC(DOB_DATASET, { $where: where, $select: select, $limit: "50000" });
+      anySucceeded = true;
       console.log(`DOB ${zip}: ${rows.length} rows for filter: ${where.slice(0, 90)}`); // shows in the terminal, helps debug empty results
       if (rows.length) break;
     } catch (error) {
@@ -326,11 +343,12 @@ async function fetchDobRows(zip: string): Promise<PreparedRow[]> {
       console.error("DOB query failed:", error);
     }
   }
-  if (!rows.length && lastError) throw lastError;
+  // Only a real failure throws. If at least one query worked and found nothing, the zip simply has no records.
+  if (!rows.length && !anySucceeded && lastError) throw lastError;
 
-  // Every filter came back empty without an error. Log a few raw records so we can see how this dataset really stores zips and dates.
+  // Nothing found. Log a few raw records so we can see how this dataset really stores zips and dates.
   if (!rows.length) {
-    for (const where of [`zip_code like '%${zip}%'`, ""]) {
+    for (const where of [`zip_code like '%${zip}%'`, `date_entered like '%${year}%'`, ""]) {
       try {
         const sample = await fetchNYC(DOB_DATASET, { ...(where ? { $where: where } : {}), $select: select, $limit: "3" });
         console.log(`DOB probe (${where || "no filter"}):`, JSON.stringify(sample));
@@ -339,6 +357,13 @@ async function fetchDobRows(zip: string): Promise<PreparedRow[]> {
       }
     }
   }
+
+  // The year filter can include months older than 24 months, so cut those off here.
+  const cutoff = new Date(`${twoYearsAgoIso()}T00:00:00`);
+  rows = rows.filter((row) => {
+    const entered = parseDate(row.date_entered);
+    return !entered || entered >= cutoff;
+  });
 
   return rows.map((row) => {
     const status = str(row.status);

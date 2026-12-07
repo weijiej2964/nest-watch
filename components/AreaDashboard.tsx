@@ -467,8 +467,8 @@ function Dashboard({ stats }: { stats: AreaStats }) {
         <p className="text-xs leading-5 text-white/30">
           Source: NYC Open Data, capped at 50,000 records per dataset. HPD issue types are keyword groupings, not official
           classifications, and HPD status dates may not match actual repair dates. DOB complaint types group the official
-          DOB category codes, and DOB complaints are not necessarily confirmed violations. 311 shows only requests routed to
-          HPD, DOB and DEP (housing, construction, water and sewer), not every 311 request, and is not confirmed violations.
+          DOB category codes, and DOB complaints are not necessarily confirmed violations. 311 covers all resident reports in the zip, not just housing-related
+          ones, is capped at the most recent 15,000 requests, and is not confirmed violations.
         </p>
       </div>
     </main>
