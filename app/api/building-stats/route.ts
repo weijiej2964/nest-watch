@@ -16,17 +16,30 @@ export type StatRow = {
 
 const BASE = "https://data.cityofnewyork.us/resource";
 
-// Retries once, so a single slow or failed response does not break a tab.
+// NYC Open Data often answers 503/429 when it is busy. Retries up to 3 times with a short wait.
+// A free app token (NYC_OPEN_DATA_APP_TOKEN in .env.local) raises the limits and avoids most of these errors.
+const RETRY_DELAYS_MS = [1500, 4000];
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function soda(dataset: string, params: Record<string, string>) {
+  const token = process.env.NYC_OPEN_DATA_APP_TOKEN;
+  const headers: Record<string, string> = token ? { "X-App-Token": token } : {};
+
   let lastError: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1]);
     try {
       const url = new URL(`${BASE}/${dataset}.json`);
       Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-      const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(25000) });
-      if (!res.ok) throw new Error(`${dataset} ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      const res = await fetch(url, { cache: "no-store", headers, signal: AbortSignal.timeout(25000) });
+      if (!res.ok) {
+        const error = new Error(`${dataset} ${res.status}: ${(await res.text()).slice(0, 300)}`);
+        if (res.status === 429 || res.status >= 500) { lastError = error; continue; }
+        throw Object.assign(error, { fatal: true }); // 4xx: a retry will not help
+      }
       return (await res.json()) as Record<string, string>[];
     } catch (error) {
+      if ((error as { fatal?: boolean }).fatal || (error instanceof Error && error.name === "TimeoutError")) throw error;
       lastError = error;
     }
   }

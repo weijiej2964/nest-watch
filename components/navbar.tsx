@@ -21,6 +21,13 @@ export function Navbar() {
             Home
           </Link>
 
+           <Link
+            href="/map"
+            className="text-sm text-white/70 transition hover:text-white"
+          >
+            Interactive Map
+          </Link>
+
           <Link
             href="/login"
             className="text-sm text-white/70 transition hover:text-white"

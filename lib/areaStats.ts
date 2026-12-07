@@ -187,17 +187,46 @@ function dobType(value: unknown): string {
 
 /* ---------- fetching ---------- */
 
+/** An error that retrying will not fix (bad query, unexpected response). */
+class FatalFetchError extends Error {}
+
+const RETRY_DELAYS_MS = [1500, 4000]; // wait before the 2nd and 3rd attempt
+const FETCH_TIMEOUT_MS = 40_000; // big zips return tens of thousands of rows, which NYC can take 20-30s to send
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * NYC Open Data often answers 503/429 when it is busy or when too many anonymous requests come from one IP.
+ * So 429 and 5xx responses are retried with a short wait. A free app token (set NYC_OPEN_DATA_APP_TOKEN in
+ * .env.local) gives much higher limits and removes most of these errors. Timeouts are not retried, to stay inside maxDuration.
+ */
 async function fetchNYC(dataset: string, params: Record<string, string>): Promise<Row[]> {
   const url = new URL(`${NYC_OPEN_DATA}/${dataset}.json`);
   Object.entries(params).forEach(([key, value]) => url.searchParams.set(key, value));
 
-  // Responses are several MB, over the 2 MB limit of the Next.js fetch cache. Firestore is our cache instead.
-  const response = await fetch(url.toString(), { cache: "no-store", signal: AbortSignal.timeout(25_000) });
-  if (!response.ok) throw new Error(`${dataset} request failed: ${response.status}`);
+  const token = process.env.NYC_OPEN_DATA_APP_TOKEN;
+  const headers: Record<string, string> = token ? { "X-App-Token": token } : {};
 
-  const data: unknown = await response.json();
-  if (!Array.isArray(data)) throw new Error("Unexpected NYC Open Data response.");
-  return data as Row[];
+  let lastError: unknown = new Error(`${dataset} request failed`);
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1]);
+    try {
+      // Responses are several MB, over the 2 MB limit of the Next.js fetch cache. Firestore is our cache instead.
+      const response = await fetch(url.toString(), { cache: "no-store", headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+      if (!response.ok) {
+        const error = new Error(`${dataset} request failed: ${response.status}`);
+        if (response.status === 429 || response.status >= 500) { lastError = error; continue; }
+        throw new FatalFetchError(error.message);
+      }
+
+      const data: unknown = await response.json();
+      if (!Array.isArray(data)) throw new FatalFetchError("Unexpected NYC Open Data response.");
+      return data as Row[];
+    } catch (error) {
+      if (error instanceof FatalFetchError || (error instanceof Error && error.name === "TimeoutError")) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 const twoYearsAgoIso = () => {
@@ -232,11 +261,19 @@ async function fetchHpdRows(zip: string): Promise<PreparedRow[]> {
 }
 
 
+/**
+ * Only 311 requests routed to these agencies are loaded: HPD (heat, plumbing, repairs), DOB (construction)
+ * and DEP (water leaks, sewer). Noise, parking, street and trash requests make up most of 311 and are not about
+ * the buildings, so skipping them cuts the download by roughly two thirds. Set this to [] to load every request.
+ */
+const AGENCIES_311 = ["HPD", "DOB", "DEP"];
+
 /** 311 service requests for a zip, last 24 months, via the dataset's `incident_zip` field. */
 async function fetch311Rows(zip: string): Promise<PreparedRow[]> {
+  const agencyFilter = AGENCIES_311.length ? ` AND agency in(${AGENCIES_311.map((a) => `'${a}'`).join(",")})` : "";
   const rows = await fetchNYC(DATASET_311, {
     $select: "unique_key,created_date,closed_date,complaint_type,incident_address,status",
-    $where: `incident_zip='${zip}' AND created_date >= '${twoYearsAgoIso()}T00:00:00'`,
+    $where: `incident_zip='${zip}' AND created_date >= '${twoYearsAgoIso()}T00:00:00'${agencyFilter}`,
     $order: "created_date DESC",
     $limit: "50000",
   });
@@ -268,9 +305,13 @@ async function fetchDobRows(zip: string): Promise<PreparedRow[]> {
   const year = new Date().getFullYear();
   const yearMatch = [year, year - 1, year - 2].map((y) => `date_entered like '%${y}%'`).join(" OR ");
 
+  // Tried in order, the first one that returns rows wins. The later ones cover zip values stored with extra
+  // characters ("10075-1234") or as a number, in case the plain match finds nothing.
   const filters = [
     `zip_code='${zip}' AND date_entered >= '${twoYearsAgoIso()}T00:00:00'`,
     `zip_code='${zip}' AND (${yearMatch})`,
+    `zip_code like '${zip}%' AND (${yearMatch})`,
+    `zip_code=${zip} AND (${yearMatch})`,
   ];
 
   let rows: Row[] = [];
@@ -278,6 +319,7 @@ async function fetchDobRows(zip: string): Promise<PreparedRow[]> {
   for (const where of filters) {
     try {
       rows = await fetchNYC(DOB_DATASET, { $where: where, $select: select, $limit: "50000" });
+      console.log(`DOB ${zip}: ${rows.length} rows for filter: ${where.slice(0, 90)}`); // shows in the terminal, helps debug empty results
       if (rows.length) break;
     } catch (error) {
       lastError = error;
@@ -285,6 +327,18 @@ async function fetchDobRows(zip: string): Promise<PreparedRow[]> {
     }
   }
   if (!rows.length && lastError) throw lastError;
+
+  // Every filter came back empty without an error. Log a few raw records so we can see how this dataset really stores zips and dates.
+  if (!rows.length) {
+    for (const where of [`zip_code like '%${zip}%'`, ""]) {
+      try {
+        const sample = await fetchNYC(DOB_DATASET, { ...(where ? { $where: where } : {}), $select: select, $limit: "3" });
+        console.log(`DOB probe (${where || "no filter"}):`, JSON.stringify(sample));
+      } catch (error) {
+        console.error("DOB probe failed:", error);
+      }
+    }
+  }
 
   return rows.map((row) => {
     const status = str(row.status);
@@ -450,7 +504,7 @@ function boroughFromZip(zip: string): string {
 /* ---------- Firestore cache (one document per zip AND agency, so a failing source never blocks the others) ---------- */
 
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 1 day
-const CACHE_VERSION = 5; // bump when the AgencyResult shape changes, so old cached documents are ignored
+const CACHE_VERSION = 6; // bump when the AgencyResult shape changes, so old cached documents are ignored
 const cacheDoc = (zip: string, agency: Agency) => adminDb.collection("areaStats").doc(`${zip}_${agency}`);
 
 /** Reads cached results. Out: the result, or null if missing, expired, an older shape, or unreadable. */
