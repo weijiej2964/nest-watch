@@ -193,7 +193,7 @@ Works on macOS, Windows, and Linux.
 ### 1. Clone the repository
 
 ```bash
-git clone <YOUR-REPO-URL>
+git clone https://github.com/weijiej2964/nest-watch
 cd nest-watch
 ```
 
